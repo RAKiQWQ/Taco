@@ -59,6 +59,6 @@ pub(crate) async fn run(
         },
         stop,
     )
-    .await
-    .map_err(|e| anyhow::anyhow!(e))
+    .await?;
+    Ok(())
 }

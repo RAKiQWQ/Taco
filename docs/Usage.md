@@ -22,6 +22,7 @@
 | 用途 | 命令 |
 |---|---|
 | 初始化主目录与 SDK | `taco init` |
+| 导出或导入可迁移归档包（含 `workspace/` 与原子快照） | `taco export <archive.zst>`、`taco import <archive.zst>` |
 | 启动后台守护进程 | `taco serve` |
 | 将本机 T3 Code 反向桥接到远程 Taco | `taco bridge --hub <url> --peer <name>` |
 | 进入交互式终端对话 | `taco chat [--session <name>]` |
@@ -242,5 +243,5 @@ kind = "t3-bridge"
 ```
 
 
-- **技能目录**：位于 `~/.taco/skills/<name>/SKILL.md`（每个 `SKILL.md` 顶部需带 `name` 与不超过 80 字的单行 `description` YAML 头）。常驻上下文仅注入摘要索引，Agent 通过 `skill_view` 按需加载全文或 `references/*`，并通过 `skill_manage` 创建、修补、归档与恢复技能。
+- **技能目录**：位于 `~/.taco/skills/<name>/SKILL.md`（每个 `SKILL.md` 顶部需带 `name` 与不超过 1024 字符的单行 `description` YAML 头）。常驻上下文仅注入摘要索引，Agent 通过 `skill_view` 按需加载全文或 `references/*`，并通过 `skill_manage` 创建、修补、归档与恢复技能。
 - **跨轮次记事本**：Agent 通过 `notepad` 工具（存储于 `~/.taco/.data/notepad.db`，单键上限 16 KiB、单主题上限 64 KiB，默认主题 `pulse`）持久化巡检水位线、游标与待办事项。

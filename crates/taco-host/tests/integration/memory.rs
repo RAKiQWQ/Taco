@@ -396,14 +396,8 @@ async fn omitted_memory_table_runs_zero_embedding_lexical_recall() {
     let provider = ScriptedProvider::new(vec![]);
     let store = Arc::new(open_store(dir.path()).await);
     let runtime = factory_runtime(fixture(provider.clone(), provider));
-    let reg_deps = registry_deps(store, runtime, FACTORY_BYTES);
-    let (_dev, registry) = open_home(
-        dir.path(),
-        Arc::new(open_store(dir.path()).await),
-        reg_deps,
-        doc,
-    )
-    .await;
+    let reg_deps = registry_deps(store.clone(), runtime, FACTORY_BYTES);
+    let (_dev, registry) = open_home(dir.path(), store, reg_deps, doc).await;
 
     let memories = Memories::open(
         MemoryPaths {
@@ -425,16 +419,27 @@ async fn omitted_memory_table_runs_zero_embedding_lexical_recall() {
         .await
         .unwrap();
     memories
-        .save("Owner prefers oolong tea in the afternoon.".into(), false)
+        .save("主人下午喜欢喝台湾冻顶乌龙茶。".into(), false)
         .await
         .unwrap();
 
-    let recalled = memories
-        .recall("256MB Fly.io", 1, &CancellationToken::new())
+    assert!(memories.list().await.unwrap().unindexed.is_empty());
+
+    let cancel = CancellationToken::new();
+    let recalled = memories.recall("256MB Fly.io", 5, &cancel).await.unwrap();
+    assert!(recalled.lexical_only.is_none());
+    assert!(recalled.unindexed.is_empty());
+    assert_eq!(recalled.memories.len(), 1);
+    assert!(recalled.memories[0].text.contains("256MB"));
+
+    let cjk = memories.recall("乌龙茶", 5, &cancel).await.unwrap();
+    assert_eq!(cjk.memories.len(), 1);
+    assert!(cjk.memories[0].text.contains("冻顶乌龙茶"));
+
+    let unrelated = memories
+        .recall("quantum neutrino", 5, &cancel)
         .await
         .unwrap();
-    assert!(recalled.lexical_only.is_none());
-    assert_eq!(recalled.unindexed.len(), 1);
-    assert!(recalled.unindexed[0].text.contains("256MB"));
+    assert!(unrelated.memories.is_empty());
     assert!(!dir.path().join("memory-index").exists());
 }

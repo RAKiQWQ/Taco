@@ -1,11 +1,17 @@
 //! OpenSSH client for offloading builds and commands to any external Linux VM.
 //!
 //! Uses `ssh -o BatchMode=yes` so an unauthenticated connection fails immediately instead of
-//! waiting on a terminal prompt. Tests may point `TACO_SSH_BIN` at a local mock script.
+//! waiting on a terminal prompt, and kills + reaps child `ssh` processes on timeout or cancel.
 use super::{OffloadError, RemoteCommand, RemoteOutput, SshSettings};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{process::Stdio, time::Duration};
-use tokio::{io::AsyncWriteExt, process::Command};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::{Child, Command},
+};
 use tokio_util::sync::CancellationToken;
+
+const MAX_CAPTURED_STREAM_BYTES: usize = 32 * 1024 * 1024;
 
 /// Batch-mode OpenSSH driver targeting one remote Linux host.
 pub struct SshClient {
@@ -32,9 +38,7 @@ impl SshClient {
         let program = self
             .program
             .clone()
-            .map(std::ffi::OsString::from)
-            .or_else(|| std::env::var_os("TACO_SSH_BIN"))
-            .unwrap_or_else(|| "ssh".into());
+            .map_or_else(|| std::ffi::OsString::from("ssh"), std::ffi::OsString::from);
         let mut cmd = Command::new(program);
         cmd.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]);
         if let Some(port) = self.settings.port {
@@ -71,7 +75,7 @@ impl SshClient {
             script.push_str(&format!(
                 "base64 -d > {} <<'__TACO_B64_EOF__'\n{}\n__TACO_B64_EOF__\n",
                 shell_quote(&full),
-                encode_base64(bytes)
+                encode_wrapped_base64(bytes)
             ));
         }
         let mut cmd = self.base_command();
@@ -134,7 +138,6 @@ impl SshClient {
         let mut cmd = self.base_command();
         cmd.arg("sh");
         let output = run_ssh(cmd, Some(script.into_bytes()), command.timeout, cancel).await?;
-        // OpenSSH returns 255 for its own connection/authentication errors before running remote sh.
         if output.exit_code == Some(255) && output.stdout.is_empty() && !output.stderr.is_empty() {
             let err = String::from_utf8_lossy(&output.stderr);
             if err.contains("ssh:")
@@ -164,85 +167,84 @@ async fn run_ssh(
     let mut child = cmd
         .spawn()
         .map_err(|e| OffloadError::Transport(format!("spawn ssh: {e}")))?;
-    if let Some(bytes) = stdin_bytes
-        && let Some(mut stdin) = child.stdin.take()
-    {
-        stdin
-            .write_all(&bytes)
-            .await
-            .map_err(|e| OffloadError::Transport(format!("write ssh stdin: {e}")))?;
-        drop(stdin);
-    }
+
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let io_task = async move {
+        let write_fut = async move {
+            if let (Some(bytes), Some(mut pipe)) = (stdin_bytes, stdin) {
+                pipe.write_all(&bytes)
+                    .await
+                    .map_err(|e| format!("write ssh stdin: {e}"))?;
+                drop(pipe);
+            }
+            Ok::<(), String>(())
+        };
+        let out_fut = read_capped(stdout);
+        let err_fut = read_capped(stderr);
+        let (wres, out_bytes, err_bytes) = tokio::join!(write_fut, out_fut, err_fut);
+        wres?;
+        Ok::<(Vec<u8>, Vec<u8>), String>((out_bytes?, err_bytes?))
+    };
+
     let sleep = tokio::time::sleep(timeout);
     tokio::pin!(sleep);
     tokio::select! {
         biased;
-        _ = cancel.cancelled() => Err(OffloadError::Cancelled),
-        _ = &mut sleep => Err(OffloadError::Timeout(timeout)),
-        res = child.wait_with_output() => {
-            let out = res.map_err(|e| OffloadError::Transport(format!("wait ssh: {e}")))?;
-            Ok(RemoteOutput {
-                exit_code: out.status.code(),
-                stdout: out.stdout,
-                stderr: out.stderr,
-            })
+        () = cancel.cancelled() => {
+            terminate_and_reap(&mut child).await;
+            Err(OffloadError::Cancelled)
         }
+        () = &mut sleep => {
+            terminate_and_reap(&mut child).await;
+            Err(OffloadError::Timeout(timeout))
+        }
+        res = async {
+            let (io_res, status_res) = tokio::join!(io_task, child.wait());
+            let (out_bytes, err_bytes) = io_res.map_err(OffloadError::Transport)?;
+            let status = status_res.map_err(|e| OffloadError::Transport(format!("wait ssh: {e}")))?;
+            Ok(RemoteOutput {
+                exit_code: status.code(),
+                stdout: out_bytes,
+                stderr: err_bytes,
+            })
+        } => res,
     }
 }
 
-/// Single-quote a POSIX shell argument safely.
+async fn terminate_and_reap(child: &mut Child) {
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+}
+
+async fn read_capped(pipe: Option<impl tokio::io::AsyncRead + Unpin>) -> Result<Vec<u8>, String> {
+    let Some(pipe) = pipe else {
+        return Ok(Vec::new());
+    };
+    let mut buf = Vec::new();
+    pipe.take((MAX_CAPTURED_STREAM_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .await
+        .map_err(|e| format!("read ssh stream: {e}"))?;
+    buf.truncate(MAX_CAPTURED_STREAM_BYTES);
+    Ok(buf)
+}
+
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// Standard RFC 4648 Base64 encoding wrapped at 76 columns for universal `base64 -d` compatibility.
-fn encode_base64(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((input.len().div_ceil(3) * 4) + (input.len() / 57));
-    let mut col = 0usize;
-    let mut push = |ch: char| {
-        if col == 76 {
-            out.push('\n');
-            col = 0;
+fn encode_wrapped_base64(input: &[u8]) -> String {
+    let encoded = STANDARD.encode(input);
+    let mut wrapped = String::with_capacity(encoded.len() + encoded.len() / 76 + 1);
+    for (idx, chunk) in encoded.as_bytes().chunks(76).enumerate() {
+        if idx > 0 {
+            wrapped.push('\n');
         }
-        out.push(ch);
-        col += 1;
-    };
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = chunk.get(1).copied().unwrap_or(0);
-        let b2 = chunk.get(2).copied().unwrap_or(0);
-        push(TABLE[usize::from(b0 >> 2)] as char);
-        push(TABLE[usize::from(((b0 & 0x03) << 4) | (b1 >> 4))] as char);
-        push(if chunk.len() > 1 {
-            TABLE[usize::from(((b1 & 0x0f) << 2) | (b2 >> 6))] as char
-        } else {
-            '='
-        });
-        push(if chunk.len() > 2 {
-            TABLE[usize::from(b2 & 0x3f)] as char
-        } else {
-            '='
-        });
+        if let Ok(line) = std::str::from_utf8(chunk) {
+            wrapped.push_str(line);
+        }
     }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{encode_base64, shell_quote};
-
-    #[test]
-    fn base64_matches_rfc4648_vectors() {
-        assert_eq!(encode_base64(b""), "");
-        assert_eq!(encode_base64(b"f"), "Zg==");
-        assert_eq!(encode_base64(b"fo"), "Zm8=");
-        assert_eq!(encode_base64(b"foo"), "Zm9v");
-        assert_eq!(encode_base64(b"taco"), "dGFjbw==");
-    }
-
-    #[test]
-    fn single_quotes_escape_embedded_apostrophes() {
-        assert_eq!(shell_quote("/var/tmp/a'b"), "'/var/tmp/a'\\''b'");
-    }
+    wrapped
 }

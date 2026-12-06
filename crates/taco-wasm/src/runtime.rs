@@ -48,12 +48,17 @@ pub enum WasmError {
 }
 
 impl WasmRuntime {
-    /// Start the shared engine and its epoch clock thread, and build the HTTP client.
+    /// Start the shared engine without an on-disk compiled-code cache directory.
     pub fn new() -> Result<Self, WasmError> {
+        Self::with_cache(None)
+    }
+
+    /// Start the shared engine using `cache_dir` when present to persist compiled Wasm artifacts.
+    pub fn with_cache(cache_dir: Option<std::path::PathBuf>) -> Result<Self, WasmError> {
         let compile_gate =
-            crate::engine::low_resource_host().then(|| tokio::sync::Semaphore::new(1));
+            crate::engine::is_low_memory_host().then(|| tokio::sync::Semaphore::new(1));
         Ok(Self {
-            engine: Arc::new(WasmEngine::new()?),
+            engine: Arc::new(WasmEngine::new(cache_dir)?),
             http: reqwest::Client::builder()
                 .user_agent(crate::host_imports::USER_AGENT)
                 .redirect(same_origin_redirects())

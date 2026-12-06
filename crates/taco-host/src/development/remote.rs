@@ -186,6 +186,7 @@ impl Development {
                         cwd: plugin_dir.clone(),
                         env: vec![
                             ("RUSTUP_TOOLCHAIN".into(), self.sdk.toolchain().to_owned()),
+                            ("RUSTUP_AUTO_INSTALL".into(), "0".into()),
                             ("TACO_TARGET_DIR".into(), target_dir.clone()),
                         ],
                         timeout: STAGE_TIMEOUT,
@@ -281,6 +282,7 @@ impl Development {
                     env: vec![
                         ("RUSTUP_TOOLCHAIN".into(), self.sdk.toolchain().to_owned()),
                         ("RUSTC_BOOTSTRAP".into(), "1".into()),
+                        ("RUSTUP_AUTO_INSTALL".into(), "0".into()),
                         ("RUSTDOCFLAGS".into(), taco_manual::RUSTDOCFLAGS.into()),
                         ("TACO_TARGET_DIR".into(), target_dir.clone()),
                     ],
@@ -390,7 +392,10 @@ async fn probe_remote_rustc(
             &RemoteCommand {
                 script,
                 cwd: work_dir.to_owned(),
-                env: vec![("RUSTUP_TOOLCHAIN".into(), channel.to_owned())],
+                env: vec![
+                    ("RUSTUP_TOOLCHAIN".into(), channel.to_owned()),
+                    ("RUSTUP_AUTO_INSTALL".into(), "0".into()),
+                ],
                 timeout: Duration::from_secs(60),
             },
             cancel,

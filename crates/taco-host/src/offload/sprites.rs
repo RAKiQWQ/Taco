@@ -319,15 +319,27 @@ async fn send_cancellable(
     }
 }
 
+const MAX_SPRITES_BODY_BYTES: usize = 32 * 1024 * 1024;
+
 async fn read_body(
-    response: reqwest::Response,
+    mut response: reqwest::Response,
     cancel: &CancellationToken,
 ) -> Result<Vec<u8>, OffloadError> {
-    tokio::select! {
-        biased;
-        _ = cancel.cancelled() => Err(OffloadError::Cancelled),
-        bytes = response.bytes() => bytes
-            .map(|b| b.to_vec())
-            .map_err(|e| OffloadError::Transport(e.to_string())),
+    let mut out = Vec::new();
+    loop {
+        let next = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(OffloadError::Cancelled),
+            chunk = response.chunk() => chunk.map_err(|e| OffloadError::Transport(e.to_string()))?,
+        };
+        let Some(chunk) = next else {
+            return Ok(out);
+        };
+        let remaining = MAX_SPRITES_BODY_BYTES.saturating_sub(out.len());
+        if remaining == 0 {
+            break;
+        }
+        out.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
     }
+    Ok(out)
 }

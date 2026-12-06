@@ -5,15 +5,16 @@
 mod sprites;
 mod ssh;
 
+use crate::settings_cache::SettingsCache;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
-use taco_core::{BaseUrl, RegistrationId};
-use taco_kernel::{ConfigTable, KernelSettings, Registry, SettingsError, TableOwner, View};
+use taco_core::BaseUrl;
+use taco_kernel::{ConfigTable, KernelSettings, Registry, SettingsError, TableOwner};
 use tokio_util::sync::CancellationToken;
 
 /// Default remote scratch root where Taco stages SDK projections, plugin sources and caches.
@@ -389,13 +390,11 @@ pub const TABLE_OWNER: TableOwner = TableOwner {
     },
 };
 
-type CachedOffload = (RegistrationId, Result<Arc<OffloadSettings>, SettingsError>);
-
 /// Shared runtime reader for the active `[offload]` settings, bound once `Registry` opens.
 #[derive(Clone, Default)]
 pub struct OffloadAccess {
     registry: Arc<OnceLock<Arc<Registry>>>,
-    cache: Arc<Mutex<Option<CachedOffload>>>,
+    cache: Arc<SettingsCache<OffloadSettings>>,
 }
 
 impl OffloadAccess {
@@ -414,21 +413,8 @@ impl OffloadAccess {
         let Some(registry) = self.registry.get() else {
             return Ok(Arc::new(OffloadSettings::default()));
         };
-        self.read_view(&registry.view())
-    }
-
-    fn read_view(&self, view: &View) -> Result<Arc<OffloadSettings>, SettingsError> {
-        let mut guard = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((id, cached)) = &*guard
-            && *id == view.config.registration
-        {
-            return cached.clone();
-        }
-        let parsed = OffloadSettings::from_document(&view.config.document).map(Arc::new);
-        *guard = Some((view.config.registration, parsed.clone()));
-        parsed
+        self.cache.get(&registry.view(), |doc, _| {
+            OffloadSettings::from_document(doc)
+        })
     }
 }

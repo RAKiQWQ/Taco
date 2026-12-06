@@ -1,20 +1,42 @@
 //! Durable SQLite authority tracking remote subagent tasks across turns and restarts.
 use crate::sqlite;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use taco_core::{DateTime, SessionId, Utc};
+use taco_core::SessionId;
 use taco_kernel::Clock;
 
 const SCHEMA_VERSION: u32 = 1;
+
+/// Errors raised by `SubagentStore`.
+#[derive(Debug, thiserror::Error)]
+pub enum SubagentStoreError {
+    /// Active plus starting tasks reached `max_concurrent`.
+    #[error("max_concurrent ({0}) remote subagents reached; wait or cancel an open task first")]
+    QuotaExceeded(usize),
+    /// Filesystem failure while creating parent directory.
+    #[error("subagents database io failed: {0}")]
+    Io(#[from] std::io::Error),
+    /// SQLite engine or schema error.
+    #[error("subagents sqlite failed: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    /// Blocking worker task panicked or was aborted.
+    #[error("subagents blocking task failed: {0}")]
+    Join(String),
+    /// Schema mismatch or missing row invariant violation.
+    #[error("{0}")]
+    Corrupt(String),
+}
 
 /// Lifecycle state of a dispatched remote subagent task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
+    /// Quota slot reserved locally while `t3_thread_launch` is in flight.
+    Starting,
     /// Active or queued on the remote T3 Code peer.
     Running,
     /// Remote run settled cleanly and final summary was captured.
@@ -28,6 +50,7 @@ pub enum TaskStatus {
 impl TaskStatus {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
+            Self::Starting => "starting",
             Self::Running => "running",
             Self::Completed => "completed",
             Self::Failed => "failed",
@@ -36,7 +59,7 @@ impl TaskStatus {
     }
 
     pub(crate) fn is_terminal(self) -> bool {
-        !matches!(self, Self::Running)
+        !matches!(self, Self::Starting | Self::Running)
     }
 }
 
@@ -73,8 +96,8 @@ pub struct SubagentTask {
     pub updated_at: String,
 }
 
-/// Parameters when recording a newly launched remote subagent task.
-pub struct NewSubagentTask {
+/// Parameters when reserving a concurrency slot before `t3_thread_launch`.
+pub struct NewReservation {
     /// Taco-assigned ULID.
     pub task_id: String,
     /// Owning Taco Session ID.
@@ -83,10 +106,6 @@ pub struct NewSubagentTask {
     pub parent_session_name: String,
     /// Target peer name.
     pub peer: String,
-    /// Remote T3 Code `threadId`.
-    pub remote_thread_id: String,
-    /// Verbatim `t3-thread://...` link if returned by `t3_thread_launch`.
-    pub remote_link: Option<String>,
     /// Short task title.
     pub title: String,
     /// Optional subagent role.
@@ -100,188 +119,196 @@ pub struct SubagentStore {
 }
 
 impl SubagentStore {
-    /// Open or initialize `<home>/.data/subagents.db`.
-    pub async fn open(path: PathBuf, clock: Arc<dyn Clock>) -> Result<Arc<Self>, String> {
-        let connection = tokio::task::spawn_blocking(move || -> Result<Connection, String> {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
-            }
-            let (conn, version) =
-                sqlite::open(&path).map_err(|e| format!("open subagents db: {e}"))?;
-            match version {
-                None => init_schema(&conn).map_err(|e| format!("init subagents schema: {e}"))?,
-                Some(SCHEMA_VERSION) => {}
-                Some(found) => {
-                    return Err(format!(
-                        "subagents database schema version {found} != {SCHEMA_VERSION}"
-                    ));
+    /// Open or initialize `<home>/.data/subagents.db`, clearing any unactivated reservations.
+    pub async fn open(
+        path: PathBuf,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Arc<Self>, SubagentStoreError> {
+        let connection =
+            tokio::task::spawn_blocking(move || -> Result<Connection, SubagentStoreError> {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
                 }
-            }
-            Ok(conn)
-        })
-        .await
-        .map_err(|e| format!("join subagents db open: {e}"))??;
+                let (conn, version) = sqlite::open(&path)?;
+                match version {
+                    None => init_schema(&conn)?,
+                    Some(SCHEMA_VERSION) => {
+                        conn.execute("DELETE FROM remote_subagents WHERE status = 'starting'", [])?;
+                    }
+                    Some(found) => {
+                        return Err(SubagentStoreError::Corrupt(format!(
+                            "subagents database schema version {found} != {SCHEMA_VERSION}"
+                        )));
+                    }
+                }
+                Ok(conn)
+            })
+            .await
+            .map_err(|e| SubagentStoreError::Join(e.to_string()))??;
         Ok(Arc::new(Self {
             connection: Arc::new(Mutex::new(connection)),
             clock,
         }))
     }
 
-    /// Record a newly launched task in `Running` state.
-    pub async fn insert(&self, input: NewSubagentTask) -> Result<SubagentTask, String> {
-        let now = sqlite::timestamp(self.clock.now());
+    async fn with_conn<T, F>(&self, op: F) -> Result<T, SubagentStoreError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T, SubagentStoreError> + Send + 'static,
+    {
         let conn = self.connection.clone();
         tokio::task::spawn_blocking(move || {
-            let guard = conn
+            let mut guard = conn
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard
-                .execute(
-                    "INSERT INTO remote_subagents (
-                        task_id, parent_session_id, parent_session_name, peer,
-                        remote_thread_id, remote_link, title, role,
-                        status, run_seq, summary, notified, created_at, updated_at
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'running', 1, NULL, 0, ?9, ?9)",
-                    params![
-                        input.task_id,
-                        input.parent_session_id.to_string(),
-                        input.parent_session_name,
-                        input.peer,
-                        input.remote_thread_id,
-                        input.remote_link,
-                        input.title,
-                        input.role,
-                        now,
-                    ],
-                )
-                .map_err(|e| format!("insert subagent task: {e}"))?;
-            read_by_id(&guard, &input.task_id)?
-                .ok_or_else(|| "inserted subagent task missing".to_owned())
+            op(&mut guard)
         })
         .await
-        .map_err(|e| format!("join insert: {e}"))?
+        .map_err(|e| SubagentStoreError::Join(e.to_string()))?
+    }
+
+    /// Atomically enforce `max_concurrent` and insert a `'starting'` slot reservation.
+    pub async fn reserve_slot(
+        &self,
+        input: NewReservation,
+        max_concurrent: usize,
+    ) -> Result<(), SubagentStoreError> {
+        let now = sqlite::timestamp(self.clock.now());
+        self.with_conn(move |conn| {
+            let tx = Transaction::new(conn, TransactionBehavior::Immediate)?;
+            let active: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM remote_subagents WHERE status IN ('starting', 'running')",
+                [],
+                |row| row.get(0),
+            )?;
+            if usize::try_from(active).unwrap_or(0) >= max_concurrent {
+                return Err(SubagentStoreError::QuotaExceeded(max_concurrent));
+            }
+            tx.execute(
+                "INSERT INTO remote_subagents (
+                    task_id, parent_session_id, parent_session_name, peer,
+                    remote_thread_id, remote_link, title, role,
+                    status, run_seq, summary, notified, created_at, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, '', NULL, ?5, ?6, 'starting', 1, NULL, 1, ?7, ?7)",
+                params![
+                    input.task_id,
+                    input.parent_session_id.to_string(),
+                    input.parent_session_name,
+                    input.peer,
+                    input.title,
+                    input.role,
+                    now,
+                ],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Promote a `'starting'` reservation to `'running'` once `t3_thread_launch` returns `threadId`.
+    pub async fn activate_started(
+        &self,
+        task_id: &str,
+        remote_thread_id: String,
+        remote_link: Option<String>,
+    ) -> Result<SubagentTask, SubagentStoreError> {
+        let id = task_id.to_owned();
+        let now = sqlite::timestamp(self.clock.now());
+        self.with_conn(move |conn| {
+            conn.execute(
+                "UPDATE remote_subagents
+                 SET remote_thread_id = ?2, remote_link = ?3, status = 'running', notified = 0, updated_at = ?4
+                 WHERE task_id = ?1",
+                params![id, remote_thread_id, remote_link, now],
+            )?;
+            read_by_id(conn, &id)?.ok_or_else(|| {
+                SubagentStoreError::Corrupt(format!("activated subagent task `{id}` missing"))
+            })
+        })
+        .await
+    }
+
+    /// Release a `'starting'` reservation when `t3_thread_launch` did not yield a thread ID.
+    pub async fn abort_starting(&self, task_id: &str) -> Result<(), SubagentStoreError> {
+        let id = task_id.to_owned();
+        self.with_conn(move |conn| {
+            conn.execute(
+                "DELETE FROM remote_subagents WHERE task_id = ?1 AND status = 'starting'",
+                params![id],
+            )?;
+            Ok(())
+        })
+        .await
     }
 
     /// Read one task by `task_id`.
-    pub async fn get(&self, task_id: &str) -> Result<Option<SubagentTask>, String> {
+    pub async fn get(&self, task_id: &str) -> Result<Option<SubagentTask>, SubagentStoreError> {
         let id = task_id.to_owned();
-        let conn = self.connection.clone();
-        tokio::task::spawn_blocking(move || {
-            let guard = conn
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            read_by_id(&guard, &id)
-        })
-        .await
-        .map_err(|e| format!("join get: {e}"))?
+        self.with_conn(move |conn| read_by_id(conn, &id)).await
     }
 
-    /// List tasks belonging to `session_id`, newest first.
+    /// List activated tasks belonging to `session_id`, newest first.
     pub async fn list_for_session(
         &self,
         session_id: SessionId,
         limit: usize,
-    ) -> Result<Vec<SubagentTask>, String> {
+    ) -> Result<Vec<SubagentTask>, SubagentStoreError> {
         let sid = session_id.to_string();
         let cap = i64::try_from(limit.clamp(1, 100)).unwrap_or(20);
-        let conn = self.connection.clone();
-        tokio::task::spawn_blocking(move || {
-            let guard = conn
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut stmt = guard
-                .prepare(
-                    "SELECT task_id, parent_session_id, parent_session_name, peer,
-                            remote_thread_id, remote_link, title, role,
-                            status, run_seq, summary, notified, created_at, updated_at
-                     FROM remote_subagents
-                     WHERE parent_session_id = ?1
-                     ORDER BY created_at DESC
-                     LIMIT ?2",
-                )
-                .map_err(|e| format!("prepare list_for_session: {e}"))?;
-            let rows = stmt
-                .query_map(params![sid, cap], decode_row)
-                .map_err(|e| format!("query list_for_session: {e}"))?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(|e| format!("decode subagent rows: {e}"))
+        self.with_conn(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT task_id, parent_session_id, parent_session_name, peer,
+                        remote_thread_id, remote_link, title, role,
+                        status, run_seq, summary, notified, created_at, updated_at
+                 FROM remote_subagents
+                 WHERE parent_session_id = ?1 AND status != 'starting'
+                 ORDER BY created_at DESC
+                 LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![sid, cap], decode_row)?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
         .await
-        .map_err(|e| format!("join list_for_session: {e}"))?
     }
 
     /// List open or unnotified tasks that need background follower attention.
-    pub async fn list_pending_follow(&self) -> Result<Vec<SubagentTask>, String> {
-        let conn = self.connection.clone();
-        tokio::task::spawn_blocking(move || {
-            let guard = conn
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut stmt = guard
-                .prepare(
-                    "SELECT task_id, parent_session_id, parent_session_name, peer,
-                            remote_thread_id, remote_link, title, role,
-                            status, run_seq, summary, notified, created_at, updated_at
-                     FROM remote_subagents
-                     WHERE status = 'running' OR notified = 0
-                     ORDER BY created_at ASC",
-                )
-                .map_err(|e| format!("prepare list_pending_follow: {e}"))?;
-            let rows = stmt
-                .query_map([], decode_row)
-                .map_err(|e| format!("query list_pending_follow: {e}"))?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(|e| format!("decode pending rows: {e}"))
+    pub async fn list_pending_follow(&self) -> Result<Vec<SubagentTask>, SubagentStoreError> {
+        self.with_conn(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT task_id, parent_session_id, parent_session_name, peer,
+                        remote_thread_id, remote_link, title, role,
+                        status, run_seq, summary, notified, created_at, updated_at
+                 FROM remote_subagents
+                 WHERE status = 'running' OR (status != 'starting' AND notified = 0)
+                 ORDER BY created_at ASC",
+            )?;
+            let rows = stmt.query_map([], decode_row)?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
         .await
-        .map_err(|e| format!("join list_pending_follow: {e}"))?
-    }
-
-    /// Count currently running tasks across all Sessions.
-    pub async fn count_running(&self) -> Result<usize, String> {
-        let conn = self.connection.clone();
-        tokio::task::spawn_blocking(move || {
-            let guard = conn
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let count: i64 = guard
-                .query_row(
-                    "SELECT COUNT(*) FROM remote_subagents WHERE status = 'running'",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(|e| format!("count running subagents: {e}"))?;
-            Ok(usize::try_from(count).unwrap_or(0))
-        })
-        .await
-        .map_err(|e| format!("join count_running: {e}"))?
     }
 
     /// Re-open a task as `Running` with `run_seq + 1` when `subagent_send` starts follow-up work.
     pub async fn mark_followup_running(
         &self,
         task_id: &str,
-    ) -> Result<Option<SubagentTask>, String> {
+    ) -> Result<Option<SubagentTask>, SubagentStoreError> {
         let id = task_id.to_owned();
         let now = sqlite::timestamp(self.clock.now());
-        let conn = self.connection.clone();
-        tokio::task::spawn_blocking(move || {
-            let guard = conn.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard
-                .execute(
-                    "UPDATE remote_subagents
-                     SET status = 'running', run_seq = run_seq + 1, summary = NULL, notified = 0, updated_at = ?2
-                     WHERE task_id = ?1",
-                    params![id, now],
-                )
-                .map_err(|e| format!("update follow-up running: {e}"))?;
-            read_by_id(&guard, &id)
+        self.with_conn(move |conn| {
+            conn.execute(
+                "UPDATE remote_subagents
+                 SET status = 'running', run_seq = run_seq + 1, summary = NULL, notified = 0, updated_at = ?2
+                 WHERE task_id = ?1 AND status != 'starting'",
+                params![id, now],
+            )?;
+            read_by_id(conn, &id)
         })
         .await
-        .map_err(|e| format!("join mark_followup_running: {e}"))?
     }
 
-    /// Record a terminal status, summary, optional discovered thread link, and notification flag.
+    /// Fence a transition from `'running'` at `run_seq` to a terminal status.
     pub async fn settle(
         &self,
         task_id: &str,
@@ -290,60 +317,39 @@ impl SubagentStore {
         summary: String,
         remote_link: Option<String>,
         notified: bool,
-    ) -> Result<Option<SubagentTask>, String> {
+    ) -> Result<(Option<SubagentTask>, bool), SubagentStoreError> {
         let id = task_id.to_owned();
         let now = sqlite::timestamp(self.clock.now());
         let seq = i64::try_from(run_seq).unwrap_or(1);
-        let conn = self.connection.clone();
-        tokio::task::spawn_blocking(move || {
-            let guard = conn
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard
-                .execute(
-                    "UPDATE remote_subagents
-                     SET status = ?3,
-                         summary = ?4,
-                         remote_link = COALESCE(?5, remote_link),
-                         notified = ?6,
-                         updated_at = ?7
-                     WHERE task_id = ?1 AND run_seq = ?2",
-                    params![
-                        id,
-                        seq,
-                        status.as_str(),
-                        summary,
-                        remote_link,
-                        i32::from(notified),
-                        now,
-                    ],
-                )
-                .map_err(|e| format!("settle subagent task: {e}"))?;
-            read_by_id(&guard, &id)
+        self.with_conn(move |conn| {
+            let changed = conn.execute(
+                "UPDATE remote_subagents
+                 SET status = ?3, summary = ?4, remote_link = COALESCE(?5, remote_link), notified = ?6, updated_at = ?7
+                 WHERE task_id = ?1 AND run_seq = ?2 AND status = 'running'",
+                params![id, seq, status.as_str(), summary, remote_link, i32::from(notified), now],
+            )?;
+            Ok((read_by_id(conn, &id)?, changed > 0))
         })
         .await
-        .map_err(|e| format!("join settle: {e}"))?
     }
 
     /// Mark an already-settled task's asynchronous parent Session notice as delivered.
-    pub async fn mark_notified(&self, task_id: &str, run_seq: u64) -> Result<(), String> {
+    pub async fn mark_notified(
+        &self,
+        task_id: &str,
+        run_seq: u64,
+    ) -> Result<(), SubagentStoreError> {
         let id = task_id.to_owned();
         let seq = i64::try_from(run_seq).unwrap_or(1);
-        let now: DateTime<Utc> = self.clock.now();
-        let ts = sqlite::timestamp(now);
-        let conn = self.connection.clone();
-        tokio::task::spawn_blocking(move || {
-            let guard = conn.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard
-                .execute(
-                    "UPDATE remote_subagents SET notified = 1, updated_at = ?3 WHERE task_id = ?1 AND run_seq = ?2",
-                    params![id, seq, ts],
-                )
-                .map(|_| ())
-                .map_err(|e| format!("mark_notified: {e}"))
+        let ts = sqlite::timestamp(self.clock.now());
+        self.with_conn(move |conn| {
+            conn.execute(
+                "UPDATE remote_subagents SET notified = 1, updated_at = ?3 WHERE task_id = ?1 AND run_seq = ?2",
+                params![id, seq, ts],
+            )?;
+            Ok(())
         })
         .await
-        .map_err(|e| format!("join mark_notified: {e}"))?
     }
 }
 
@@ -371,18 +377,21 @@ fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-fn read_by_id(conn: &Connection, task_id: &str) -> Result<Option<SubagentTask>, String> {
-    conn.query_row(
-        "SELECT task_id, parent_session_id, parent_session_name, peer,
-                remote_thread_id, remote_link, title, role,
-                status, run_seq, summary, notified, created_at, updated_at
-         FROM remote_subagents
-         WHERE task_id = ?1",
-        params![task_id],
-        decode_row,
-    )
-    .optional()
-    .map_err(|e| format!("read subagent task `{task_id}`: {e}"))
+fn read_by_id(
+    conn: &Connection,
+    task_id: &str,
+) -> Result<Option<SubagentTask>, SubagentStoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT task_id, parent_session_id, parent_session_name, peer,
+                    remote_thread_id, remote_link, title, role,
+                    status, run_seq, summary, notified, created_at, updated_at
+             FROM remote_subagents
+             WHERE task_id = ?1",
+            params![task_id],
+            decode_row,
+        )
+        .optional()?)
 }
 
 fn decode_row(row: &Row<'_>) -> rusqlite::Result<SubagentTask> {

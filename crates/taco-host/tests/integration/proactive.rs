@@ -243,11 +243,10 @@ async fn notepad_persists_across_reopen_and_enforces_quotas() {
     assert_eq!(entry.value, "waiting on green checks");
 }
 
-#[tokio::test]
-async fn pulse_supervisor_seeds_boot_respects_quiet_hours_and_runs_silent_pulses() {
-    let dir = tempfile::tempdir().unwrap();
-    let clock = ManualClock::new("2026-12-05T14:00:00Z"); // 09:00 EST in America/New_York
-
+async fn setup_pulse_kernel(
+    root: &std::path::Path,
+    clock: Arc<ManualClock>,
+) -> (Arc<Kernel>, PulseSupervisor) {
     let mut doc = configuration();
     doc["owner"]["timezone"] = json!("America/New_York");
     doc["proactive"] = json!({
@@ -258,15 +257,16 @@ async fn pulse_supervisor_seeds_boot_respects_quiet_hours_and_runs_silent_pulses
         "curate_interval_hours": 12,
         "quiet_hours": "23:00-08:00"
     });
-    prepare_home(dir.path(), &doc).await;
+    prepare_home(root, &doc).await;
 
     let provider = ScriptedProvider::new(vec![
         reply("acknowledged"),
         skip("all quiet on check pulse"),
         skip("curated idle session"),
+        skip("post-curate silent check"),
     ]);
-    let store = Arc::new(open_store(dir.path()).await);
-    let runtime = factory_runtime(fixture(provider.clone(), provider.clone()));
+    let store = Arc::new(open_store(root).await);
+    let runtime = factory_runtime(fixture(provider.clone(), provider));
     let mut reg_deps = registry_deps(store.clone(), runtime, FACTORY_BYTES);
     reg_deps.clock = clock.clone();
     reg_deps.host_tool_names.extend(
@@ -276,25 +276,31 @@ async fn pulse_supervisor_seeds_boot_respects_quiet_hours_and_runs_silent_pulses
             .chain(taco_host::notepad_tool_specs().unwrap())
             .map(|s| s.name),
     );
-    let (development, registry) = open_home(dir.path(), store.clone(), reg_deps, doc).await;
+    let (development, registry) = open_home(root, store.clone(), reg_deps, doc).await;
 
-    let notepad = Notepad::open(dir.path().join("notepad.db"), clock.clone())
+    let notepad = Notepad::open(root.join("notepad.db"), clock.clone())
         .await
         .unwrap();
     notepad
         .set("pulse", "deploy-watch", "check release v0.2 health")
         .await
         .unwrap();
-    let skills = Skills::new(dir.path().join("skills"));
+    let skills = Skills::new(root.join("skills"));
 
-    let mut kdeps: KernelDeps =
-        kernel_deps(dir.path(), store.clone(), registry, None, Some(development)).await;
+    let mut kdeps: KernelDeps = kernel_deps(root, store, registry, None, Some(development)).await;
     kdeps.clock = clock.clone();
     kdeps.tools.extend(skill_tools(skills).unwrap());
     kdeps.tools.extend(notepad_tools(notepad.clone()).unwrap());
     let kernel = Arc::new(Kernel::start(kdeps).await.unwrap());
+    let supervisor = PulseSupervisor::start(kernel.clone(), notepad, clock);
+    (kernel, supervisor)
+}
 
-    let supervisor = PulseSupervisor::start(kernel.clone(), notepad, clock.clone());
+#[tokio::test]
+async fn pulse_supervisor_seeds_boot_respects_quiet_hours_and_runs_silent_pulses() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = ManualClock::new("2026-12-05T14:00:00Z"); // 09:00 EST in America/New_York
+    let (kernel, supervisor) = setup_pulse_kernel(dir.path(), clock.clone()).await;
 
     // 1. Fresh boot never fires a pulse, even before or right after opening `main`.
     assert_eq!(supervisor.tick_once().await.unwrap(), None);
@@ -354,11 +360,24 @@ async fn pulse_supervisor_seeds_boot_respects_quiet_hours_and_runs_silent_pulses
         }
     )));
 
-    // 6. Another +13h with zero new user/check turns does NOT re-curate an unchanged conversation!
+    // 6. Silent Check pulses after Curate do NOT count as uncurated work on the next 13h cycle!
     clock.advance(chrono::Duration::hours(13));
-    assert_ne!(
+    assert_eq!(
         supervisor.tick_once().await.unwrap(),
-        Some(PulseKind::Curate)
+        Some(PulseKind::Check)
+    );
+    let _ = finish(&mut rx).await;
+    clock.advance(chrono::Duration::minutes(15));
+    assert_eq!(supervisor.tick_once().await.unwrap(), None);
+
+    let s = SessionId::new();
+    assert_eq!(
+        EventId::pulse(s, PulseKind::Check, 42),
+        EventId::pulse(s, PulseKind::Check, 42)
+    );
+    assert_eq!(
+        EventId::subagent_report(s, "task-1", 1),
+        EventId::subagent_report(s, "task-1", 1)
     );
 
     supervisor.shutdown().await.unwrap();

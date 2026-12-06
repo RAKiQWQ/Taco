@@ -1648,7 +1648,7 @@ clock, decides it.
 ### `EventId::pulse`
 
 ```rust
-pub fn pulse(session: SessionId, kind: crate::PulseKind, slot: i64, at: crate::DateTime<crate::Utc>) -> Self
+pub fn pulse(session: SessionId, kind: crate::PulseKind, slot: i64) -> Self
 ```
 
 Deterministic identity for one autonomous pulse slot so restarts never duplicate it.
@@ -1656,7 +1656,7 @@ Deterministic identity for one autonomous pulse slot so restarts never duplicate
 ### `EventId::subagent_report`
 
 ```rust
-pub fn subagent_report(session: SessionId, task_id: &str, run_seq: u64, at: crate::DateTime<crate::Utc>) -> Self
+pub fn subagent_report(session: SessionId, task_id: &str, run_seq: u64) -> Self
 ```
 
 Deterministic identity for one remote subagent task settlement so restarts never duplicate it.

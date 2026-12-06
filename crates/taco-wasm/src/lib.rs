@@ -23,5 +23,6 @@ mod origins;
 mod plugin;
 mod runtime;
 mod tools;
+pub use engine::{effective_memory_mib, is_low_memory_host, is_ultra_low_memory_host};
 pub use limits::plugin_limits;
 pub use runtime::{WasmError, WasmRuntime};

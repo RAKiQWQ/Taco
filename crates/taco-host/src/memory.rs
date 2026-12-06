@@ -9,12 +9,12 @@ mod relevance;
 mod settings;
 mod tools;
 
-use crate::limits::EMBED_BATCH;
+use crate::{limits::EMBED_BATCH, settings_cache::SettingsCache};
 use authority::Authority;
 pub use context::MemoryContextSource;
 use index::MemoryIndex;
 pub use settings::TABLE_OWNER;
-use settings::{EmbeddingEndpoint, SettingsCache, lexical_rank};
+use settings::{EmbeddingEndpoint, MemorySettings, lexical_rank, lexical_search};
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 use taco_core::*;
 use taco_kernel::{Clock, Export, Registry, RegistryError, Verdict, View};
@@ -83,7 +83,7 @@ pub struct Memories {
     authority: Authority,
     index: Arc<Mutex<Option<MemoryIndex>>>,
     index_path: PathBuf,
-    settings: SettingsCache,
+    settings: SettingsCache<MemorySettings>,
     registry: Arc<Registry>,
     clock: Arc<dyn Clock>,
 }
@@ -93,7 +93,28 @@ type IndexGuard = OwnedMutexGuard<Option<MemoryIndex>>;
 struct Synced {
     query_vector: Option<Vec<f32>>,
     unindexed: Vec<MemoryId>,
+    zero_embedding: bool,
     failure: Option<Failure>,
+}
+
+impl Synced {
+    fn empty(zero_embedding: bool) -> Self {
+        Self {
+            query_vector: None,
+            unindexed: Vec::new(),
+            zero_embedding,
+            failure: None,
+        }
+    }
+
+    fn failed(unindexed: Vec<MemoryId>, failure: Failure) -> Self {
+        Self {
+            query_vector: None,
+            unindexed,
+            zero_embedding: false,
+            failure: Some(failure),
+        }
+    }
 }
 
 impl Memories {
@@ -165,22 +186,36 @@ impl Memories {
     pub async fn list(&self) -> Result<MemoryList, MemoryError> {
         let index_guard = self.index.clone().lock_owned().await;
         let memories = self.authority.all(false).await?;
-        let active = memories
+        let has_embedding = self
+            .current_settings(&self.registry.view())
+            .map_or(true, |s| s.embedding.is_some());
+        let active: Vec<_> = memories
             .iter()
             .map(|m| authority::Revision {
                 id: m.id,
                 rev: m.rev,
             })
-            .collect::<Vec<_>>();
-        let (index_guard, unindexed) = index_work(index_guard, move |index| {
-            Ok(unindexed(index.as_ref(), &active))
-        })
-        .await?;
-        drop(index_guard);
+            .collect();
+        let unindexed = if has_embedding {
+            let (guard, missing) =
+                index_work(index_guard, move |idx| Ok(unindexed(idx.as_ref(), &active))).await?;
+            drop(guard);
+            missing
+        } else {
+            drop(index_guard);
+            Vec::new()
+        };
         Ok(MemoryList {
             memories,
             unindexed,
         })
+    }
+
+    fn current_settings(
+        &self,
+        view: &View,
+    ) -> Result<Arc<MemorySettings>, taco_kernel::SettingsError> {
+        self.settings.get(view, MemorySettings::from_document)
     }
 
     /// Synchronize and search under one index lock, then resolve IDs against the authority.
@@ -197,6 +232,17 @@ impl Memories {
         };
         let (index_guard, synced) = self.sync(index_guard, Some(query), cancel).await?;
         check_cancel(cancel)?;
+
+        if synced.zero_embedding {
+            drop(index_guard);
+            let memories = lexical_search(self.authority.all(false).await?, query, limit);
+            check_cancel(cancel)?;
+            return Ok(Recall {
+                memories,
+                unindexed: Vec::new(),
+                lexical_only: None,
+            });
+        }
 
         let text = query.to_owned();
         let vector = synced.query_vector;
@@ -232,47 +278,28 @@ impl Memories {
         cancel: &CancellationToken,
     ) -> Result<(IndexGuard, Synced), MemoryError> {
         let view = self.registry.view();
-        let settings = match self.settings.get(&view) {
+        let settings = match self.current_settings(&view) {
             Ok(settings) => settings,
             Err(error) => {
                 let active = self.authority.revisions().await?;
                 let unindexed = unindexed(index_guard.as_ref(), &active);
                 return Ok((
                     index_guard,
-                    Synced {
-                        query_vector: None,
-                        unindexed,
-                        failure: Some(config_failure(error)),
-                    },
+                    Synced::failed(unindexed, config_failure(error)),
                 ));
             }
         };
         let Some(endpoint) = &settings.embedding else {
-            let active = self.authority.revisions().await?;
             let (index_guard, ()) = index_work(index_guard, move |slot| {
                 **slot = None;
                 Ok(())
             })
             .await?;
-            return Ok((
-                index_guard,
-                Synced {
-                    query_vector: None,
-                    unindexed: active.into_iter().map(|r| r.id).collect(),
-                    failure: None,
-                },
-            ));
+            return Ok((index_guard, Synced::empty(true)));
         };
         if query.is_none() && index_guard.is_none() && self.authority.revisions().await?.is_empty()
         {
-            return Ok((
-                index_guard,
-                Synced {
-                    query_vector: None,
-                    unindexed: Vec::new(),
-                    failure: None,
-                },
-            ));
+            return Ok((index_guard, Synced::empty(false)));
         }
         let rows = if index_guard
             .as_ref()
@@ -322,14 +349,7 @@ impl Memories {
         let mut inputs: Vec<String> = query.map(str::to_owned).into_iter().collect();
         inputs.extend(rows.iter().map(|m| m.text.clone()));
         if inputs.is_empty() {
-            return Ok((
-                index_guard,
-                Synced {
-                    query_vector: None,
-                    unindexed: vec![],
-                    failure: None,
-                },
-            ));
+            return Ok((index_guard, Synced::empty(false)));
         }
 
         let result = reported_call(
@@ -343,16 +363,7 @@ impl Memories {
             .and_then(|vectors| validate_dimensions(vectors, endpoint.dimensions.get()))
         {
             Ok(vectors) => vectors,
-            Err(failure) => {
-                return Ok((
-                    index_guard,
-                    Synced {
-                        query_vector: None,
-                        unindexed,
-                        failure: Some(failure),
-                    },
-                ));
-            }
+            Err(failure) => return Ok((index_guard, Synced::failed(unindexed, failure))),
         };
 
         let mut vectors = vectors.into_iter();
@@ -375,6 +386,7 @@ impl Memories {
                     .into_iter()
                     .filter(|id| !inserted.contains(id))
                     .collect(),
+                zero_embedding: false,
                 failure: None,
             },
         ))

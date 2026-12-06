@@ -1,336 +1,191 @@
-//! Integration tests for proactive T3 Code `/mcp` orchestration over IPv6 and `taco bridge`.
-#![expect(clippy::unwrap_used, reason = "test helpers fail by panicking")]
+//! Exercise Taco's remote orchestration against a T3 Code HTTP fixture.
+#![expect(clippy::unwrap_used, reason = "test fixtures fail by panicking")]
 
 use crate::support::*;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
-    net::SocketAddr,
-    sync::{Arc, Mutex},
+    net::TcpListener,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 use taco_core::*;
 use taco_host::{
-    BridgeWorkerConfig, DelegationMode, InstructionsContextSource, Skills, SubagentSettings,
-    SubagentSupervisor, Subagents, run_bridge_worker, subagent_tool_specs, subagent_tools,
+    BridgeWorkerConfig, BridgeWorkerError, InstructionsContextSource, Skills, SubagentSettings,
+    SubagentSupervisor, Subagents, SystemClock, run_bridge_worker, subagent_tool_specs,
+    subagent_tools,
+    subagents::{BridgeBroker, T3McpClient, TaskStatus},
 };
-use taco_kernel::{CallContext, ContextQuery, ContextSource, Kernel, KernelDeps, Store};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
-};
+use taco_kernel::{CallContext, ContextQuery, ContextSource, Kernel, Store};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+use wiremock::{
+    Mock, MockServer, Request, ResponseTemplate,
+    matchers::{body_partial_json, header, method, path},
+};
 
-#[derive(Default)]
-struct MockT3State {
-    sessions: Vec<String>,
-    launched: Vec<Value>,
-    sent: Vec<Value>,
-    interrupted: Vec<Value>,
-    poll_counts: HashMap<String, u32>,
-}
+const HUB_TOKEN_ENV: &str = "CARGO_PKG_NAME";
+const EDGE_TOKEN: &str = "edge-test-token";
 
-async fn spawn_ipv6_mock_t3(
-    expected_token: &str,
-) -> (SocketAddr, Arc<Mutex<MockT3State>>, CancellationToken) {
-    let listener = match TcpListener::bind("[::1]:0").await {
-        Ok(l) => l,
-        Err(_) => TcpListener::bind("127.0.0.1:0").await.unwrap(),
-    };
-    let addr = listener.local_addr().unwrap();
-    let state = Arc::new(Mutex::new(MockT3State::default()));
-    let stop = CancellationToken::new();
-    let stop_loop = stop.clone();
-    let state_loop = state.clone();
-    let tok = expected_token.to_owned();
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                () = stop_loop.cancelled() => return,
-                accepted = listener.accept() => {
-                    let Ok((stream, _)) = accepted else { continue };
-                    let st = state_loop.clone();
-                    let t = tok.clone();
-                    tokio::spawn(async move {
-                        handle_mock_t3_conn(stream, &t, &st).await;
-                    });
-                }
-            }
-        }
-    });
-    (addr, state, stop)
-}
-
-async fn handle_mock_t3_conn(mut stream: TcpStream, token: &str, state: &Mutex<MockT3State>) {
-    let mut buf = vec![0_u8; 65_536];
-    let Ok(n) = stream.read(&mut buf).await else {
-        return;
-    };
-    if n == 0 {
-        return;
-    }
-    let raw = String::from_utf8_lossy(&buf[..n]);
-    let Some((head, body)) = raw.split_once("\r\n\r\n") else {
-        return;
-    };
-    let head_lower = head.to_ascii_lowercase();
-    if !head_lower.contains(&format!(
-        "authorization: bearer {}",
-        token.to_ascii_lowercase()
-    )) {
-        let _ = stream
-            .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\n\r\nunauthorized")
-            .await;
-        return;
-    }
-    let Ok(rpc) = serde_json::from_str::<Value>(body.trim_matches(char::from(0))) else {
-        return;
-    };
-    let method = rpc.get("method").and_then(Value::as_str).unwrap_or("");
-    if method == "initialize" {
-        let sid = format!("mcp-sess-{}", state.lock().unwrap().sessions.len() + 1);
-        state.lock().unwrap().sessions.push(sid.clone());
-        let resp_body = json!({
+fn initialize_mcp(session: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200)
+        .insert_header("Mcp-Session-Id", session)
+        .set_body_json(json!({
             "jsonrpc": "2.0",
             "id": 0,
             "result": {
                 "protocolVersion": "2025-06-18",
-                "serverInfo": { "name": "mock-t3-code", "version": "0.1.14" },
+                "serverInfo": { "name": "T3 Code fixture", "version": "0.1.14" },
                 "capabilities": { "tools": {} }
             }
+        }))
+}
+
+fn rpc_result(request: &Value, result: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": request["id"],
+        "result": { "structuredContent": result }
+    })
+}
+
+async fn t3_peer(direct_token: &str) -> MockServer {
+    let listener = TcpListener::bind("[::1]:0").unwrap();
+    let server = MockServer::builder().listener(listener).start().await;
+    Mock::given(path("/mcp"))
+        .and(header("authorization", format!("Bearer {EDGE_TOKEN}")))
+        .and(body_partial_json(json!({
+            "method": "tools/call",
+            "params": { "name": "t3_thread_wait" }
+        })))
+        .respond_with(|request: &Request| {
+            let rpc = request.body_json::<Value>().unwrap();
+            ResponseTemplate::new(200).set_body_json(rpc_result(
+                &rpc,
+                json!({"timedOut": true, "status": "running"}),
+            ))
         })
-        .to_string();
-        let reply = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: {sid}\r\nContent-Length: {}\r\n\r\n{resp_body}",
-            resp_body.len()
-        );
-        let _ = stream.write_all(reply.as_bytes()).await;
-        return;
-    }
-    if method == "notifications/initialized" {
-        let _ = stream
-            .write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n")
-            .await;
-        return;
-    }
-    let tool = rpc
-        .pointer("/params/name")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let args = rpc
-        .pointer("/params/arguments")
-        .cloned()
-        .unwrap_or_default();
-    let structured = dispatch_mock_tool(tool, args, state);
-    let sse = format!(
-        "event: message\ndata: {}\n\n",
-        json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {
-                "content": [{ "type": "text", "text": structured.to_string() }],
-                "structuredContent": structured
-            }
-        })
-    );
-    let reply = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{sse}",
-        sse.len()
-    );
-    let _ = stream.write_all(reply.as_bytes()).await;
-}
-
-fn dispatch_mock_tool(tool: &str, args: Value, state: &Mutex<MockT3State>) -> Value {
-    let mut guard = state.lock().unwrap();
-    match tool {
-        "orchestrator_capabilities" => json!({
-            "runtimeMode": "full-access",
-            "providers": [{ "providerInstanceId": "codex", "models": [{ "id": "swe-2-1" }] }]
-        }),
-        "t3_project_list" => json!({
-            "projects": [{ "id": "proj-taco", "name": "Taco", "workspaceRoot": "/work/Taco" }]
-        }),
-        "t3_thread_launch" => {
-            let idx = guard.launched.len() + 1;
-            guard.launched.push(args);
-            let tid = format!("thr-{idx}");
-            json!({
-                "threadId": tid,
-                "link": format!("t3-thread://v2/env-edge/{tid}")
-            })
-        }
-        "t3_thread_send" => {
-            guard.sent.push(args);
-            json!({ "status": "queued" })
-        }
-        "t3_thread_wait" => {
-            let tid = args
-                .get("threadId")
-                .and_then(Value::as_str)
-                .unwrap_or("thr-1")
-                .to_owned();
-            let count = guard.poll_counts.entry(tid).or_insert(0);
-            *count += 1;
-            if *count == 1 {
-                json!({ "timedOut": true, "status": "running" })
-            } else {
-                json!({ "timedOut": false, "status": "completed" })
-            }
-        }
-        "t3_thread_read" => {
-            let tid = args
-                .get("threadId")
-                .and_then(Value::as_str)
-                .unwrap_or("thr-1");
-            json!({
-                "threadId": tid,
-                "link": format!("t3-thread://v2/env-edge/{tid}"),
-                "items": [{
-                    "role": "assistant",
-                    "text": format!("Implemented fix & passed cargo test on {tid}.")
-                }]
-            })
-        }
-        "t3_thread_interrupt" => {
-            guard.interrupted.push(args);
-            json!({ "interrupted": true })
-        }
-        _ => json!({}),
-    }
-}
-
-fn unwrap_ok(outcome: Outcome) -> Value {
-    match outcome {
-        Outcome::Ok { value, .. } => value,
-        other => Option::<Value>::None
-            .ok_or_else(|| format!("{other:?}"))
-            .unwrap(),
-    }
-}
-
-#[test]
-fn parses_ipv6_direct_and_bridge_subagent_settings() {
-    let doc = json!({
-        "subagents": {
-            "mode": "proactive",
-            "max_concurrent": 6,
-            "hub": {
-                "listen": "[::1]:0",
-                "token_env": "CARGO_PKG_NAME"
-            },
-            "peers": {
-                "ipv6-box": {
-                    "kind": "t3-mcp",
-                    "url": "http://[2001:db8::42]:3773",
-                    "token_env": "CARGO_PKG_NAME",
-                    "default_project_id": "proj-1",
-                    "runtime_mode": "full-access"
-                },
-                "laptop-bridge": {
-                    "kind": "t3-bridge"
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    for (token, session) in [(direct_token, "direct"), (EDGE_TOKEN, "bridge")] {
+        Mock::given(method("POST"))
+            .and(path("/mcp"))
+            .and(header("authorization", format!("Bearer {token}")))
+            .respond_with(move |request: &Request| {
+                let rpc: Value = request.body_json().unwrap();
+                match rpc["method"].as_str() {
+                    Some("initialize") => initialize_mcp(session),
+                    Some("notifications/initialized") => ResponseTemplate::new(202),
+                    Some("tools/call") => respond_to_tool(&rpc),
+                    _ => ResponseTemplate::new(400),
                 }
-            }
-        }
-    });
-    let parsed = SubagentSettings::from_document(&doc).unwrap();
-    assert!(parsed.enabled);
-    assert_eq!(parsed.mode, DelegationMode::Proactive);
-    assert_eq!(parsed.max_concurrent, 6);
-    assert_eq!(parsed.peers.len(), 2);
+            })
+            .mount(&server)
+            .await;
+    }
+    server
+}
+
+fn respond_to_tool(rpc: &Value) -> ResponseTemplate {
+    let result = match rpc.pointer("/params/name").and_then(Value::as_str) {
+        Some("orchestrator_capabilities") => json!({
+            "providers": [{ "providerInstanceId": "opencode" }]
+        }),
+        Some("t3_project_list") => json!({
+            "projects": [{ "id": "project-taco", "name": "Taco" }]
+        }),
+        Some("t3_thread_launch") => json!({
+            "threadId": "thread-code",
+            "link": "t3-thread://v2/edge/thread-code"
+        }),
+        Some("t3_thread_wait") => json!({ "timedOut": false, "status": "completed" }),
+        Some("t3_thread_read") => json!({
+            "link": "t3-thread://v2/edge/thread-code",
+            "items": [{ "role": "assistant", "text": "Implemented the fix and passed cargo test." }]
+        }),
+        _ => return ResponseTemplate::new(400),
+    };
+    let event = rpc_result(rpc, result);
+    ResponseTemplate::new(200).set_body_raw(
+        format!("event: message\ndata: {event}\n\n"),
+        "text/event-stream",
+    )
 }
 
 #[tokio::test]
-async fn ipv6_direct_and_reverse_bridge_dispatch_and_wake_parent_session() {
-    let token_val = env!("CARGO_PKG_NAME");
-    let (t3_addr, t3_state, stop_t3) = spawn_ipv6_mock_t3(token_val).await;
-    let t3_url = if t3_addr.is_ipv6() {
-        format!("http://[::1]:{}", t3_addr.port())
-    } else {
-        format!("http://127.0.0.1:{}", t3_addr.port())
-    };
-    run_end_to_end_orchestration(&t3_url, "CARGO_PKG_NAME", token_val, &t3_state).await;
-    stop_t3.cancel();
-}
-
-async fn run_end_to_end_orchestration(
-    t3_url: &str,
-    env_key: &str,
-    token_val: &str,
-    t3_state: &Arc<Mutex<MockT3State>>,
-) {
+async fn ipv6_discovery_and_open_code_worktree_dispatch_wake_the_parent_session() {
+    // xtask runs the test harness with its own Cargo package environment.
+    let hub_token = std::env::var(HUB_TOKEN_ENV).unwrap();
+    let server = t3_peer(&hub_token).await;
     let dir = tempfile::tempdir().unwrap();
     let mut doc = configuration();
     doc["subagents"] = json!({
         "mode": "proactive",
-        "max_concurrent": 4,
-        "hub": {
-            "listen": "[::1]:0",
-            "token_env": env_key
-        },
+        "hub": { "listen": "[::1]:0", "token_env": HUB_TOKEN_ENV },
         "peers": {
-            "ipv6-direct": {
+            "direct": {
                 "kind": "t3-mcp",
-                "url": t3_url,
-                "token_env": env_key,
-                "default_project_id": "proj-taco"
+                "url": server.uri(),
+                "token_env": HUB_TOKEN_ENV
             },
-            "nat-laptop": {
+            "workstation": {
                 "kind": "t3-bridge",
-                "default_project_id": "proj-taco"
+                "default_project_id": "project-taco",
+                "default_provider": "opencode",
+                "default_model": "opencode/deepseek-v4.1-flash-free"
             }
         }
     });
     prepare_home(dir.path(), &doc).await;
 
     let provider = ScriptedProvider::new(vec![
-        reply("ready"),
-        reply("Synthesized remote subagent report!"),
+        calls(vec![call("subagent_peers", r#"{"peer":"direct"}"#)]),
+        calls(vec![call(
+            "subagent_spawn",
+            r#"{"peer":"workstation","title":"Fix parser","task":"Fix parser and run cargo test.","isolation":"worktree","branch":"fix/parser"}"#,
+        )]),
+        reply("Dispatched the fix."),
+        reply("The remote tests passed."),
     ]);
     let store = Arc::new(open_store(dir.path()).await);
-    let node = store.node().await.unwrap().id;
-    let runtime = factory_runtime(fixture(provider.clone(), provider.clone()));
+    let runtime = factory_runtime(fixture(provider.clone(), provider));
     let mut reg_deps = registry_deps(store.clone(), runtime, FACTORY_BYTES);
     reg_deps
         .host_tool_names
         .extend(subagent_tool_specs().unwrap().into_iter().map(|s| s.name));
     let (development, registry) = open_home(dir.path(), store.clone(), reg_deps, doc).await;
-
-    let clock = Arc::new(taco_host::SystemClock);
+    let clock = Arc::new(SystemClock);
     let subagents = Subagents::open(
         dir.path().join("subagents.db"),
         registry.clone(),
+        store.clone(),
         clock.clone(),
     )
     .await
     .unwrap();
-    let skills = Skills::new(dir.path().join("skills"));
-    let ctx_source = InstructionsContextSource::owner_with_skills_and_subagents(
+    let owner = Arc::new(InstructionsContextSource::owner_with_skills_and_subagents(
         dir.path().join("AGENTS.md"),
-        skills,
+        Skills::new(dir.path().join("skills")),
         subagents.clone(),
-    );
-
-    let mut kdeps: KernelDeps =
-        kernel_deps(dir.path(), store.clone(), registry, None, Some(development)).await;
-    kdeps
-        .tools
+    ));
+    let policy_offline = subagents.policy_markdown().unwrap();
+    let mut deps = kernel_deps(dir.path(), store, registry, None, Some(development)).await;
+    deps.owner_instructions = owner.clone();
+    deps.tools
         .extend(subagent_tools(subagents.clone()).unwrap());
-    let kernel = Arc::new(Kernel::start(kdeps).await.unwrap());
+    let kernel = Arc::new(Kernel::start(deps).await.unwrap());
     let supervisor = SubagentSupervisor::start(kernel.clone(), subagents.clone(), clock);
+    let (stop, worker) =
+        start_bridge_worker(&supervisor, subagents.broker(), hub_token, server.uri()).await;
 
-    let stop_bridge = attach_bridge_worker(&supervisor, t3_url, token_val).await;
-
-    let main_rec = kernel.open_session("main").await.unwrap();
-    let mut rx = kernel.subscribe(main_rec.id).await.unwrap();
-    kernel
-        .submit(main_rec.id, EventId::new(), "boot session".into(), vec![])
-        .await
-        .unwrap();
-    let _ = finish(&mut rx).await;
-
-    let contributed = ctx_source
+    let parent = kernel.open_session("main").await.unwrap();
+    let policy_online = owner
         .contribute(&ContextQuery {
-            session: main_rec.clone(),
+            session: parent.clone(),
             latest_event: None,
             new_input: true,
             cancel: CancellationToken::new(),
@@ -338,127 +193,403 @@ async fn run_end_to_end_orchestration(
         .await
         .unwrap()
         .unwrap();
-    assert!(contributed.contains("Proactive multi-agent delegation is **active**"));
-    assert!(contributed.contains("`nat-laptop` (reverse-bridge `online`"));
+    assert_eq!(policy_offline, policy_online);
+    assert!(policy_online.contains("`workstation` (reverse-bridge"));
+    let mut rx = kernel.subscribe(parent.id).await.unwrap();
+    kernel
+        .submit(
+            parent.id,
+            EventId::new(),
+            "Coordinate the parser fix.".into(),
+            vec![],
+        )
+        .await
+        .unwrap();
+    let entries = finish(&mut rx).await;
+    // A fast peer can finish before Taco closes the Run that launched it.
+    if !entries.iter().any(is_subagent_report) {
+        assert!(finish(&mut rx).await.iter().any(is_subagent_report));
+    }
+    assert_dispatch(&entries, &server, parent.id).await;
 
-    assert_peer_probe_and_async_wakeup(
-        &subagents,
-        main_rec.id,
-        node,
-        dir.path(),
-        t3_state,
-        &mut rx,
-    )
-    .await;
-
-    stop_bridge.cancel();
+    stop.cancel();
+    worker.await.unwrap().unwrap();
     supervisor.shutdown().await.unwrap();
+    kernel.shutdown().await.unwrap();
 }
 
-async fn assert_peer_probe_and_async_wakeup(
-    subagents: &Arc<Subagents>,
-    session_id: SessionId,
-    node: NodeId,
-    root: &std::path::Path,
-    t3_state: &Arc<Mutex<MockT3State>>,
-    rx: &mut tokio::sync::broadcast::Receiver<Entry>,
-) {
+async fn start_bridge_worker(
+    supervisor: &SubagentSupervisor,
+    broker: &BridgeBroker,
+    hub_token: String,
+    target_url: String,
+) -> (CancellationToken, JoinHandle<Result<(), BridgeWorkerError>>) {
+    let hub_addr = wait_for(|| supervisor.hub_local_addr()).await;
+    let stop = CancellationToken::new();
+    let worker = tokio::spawn(run_bridge_worker(
+        BridgeWorkerConfig {
+            hub_url: format!("http://{hub_addr}"),
+            peer: "workstation".into(),
+            bridge_token: hub_token,
+            target_url,
+            target_token: Some(EDGE_TOKEN.into()),
+        },
+        stop.clone(),
+    ));
+    wait_for(|| broker.is_peer_online("workstation").then_some(())).await;
+    (stop, worker)
+}
+
+fn is_subagent_report(entry: &Entry) -> bool {
+    matches!(
+        &entry.body,
+        EntryBody::EventConsumed { event: Event {
+            body: EventBody::Pulse { cycle: PulseKind::Subagent, text },
+            ..
+        } } if text.contains("t3-thread://v2/edge/thread-code")
+            && text.contains("Implemented the fix and passed cargo test.")
+    )
+}
+
+async fn assert_dispatch(entries: &[Entry], server: &MockServer, parent: SessionId) {
+    let results: Vec<Value> = entries
+        .iter()
+        .filter_map(|entry| match &entry.body {
+            EntryBody::ToolCallSettled {
+                outcome: Settlement::Ok,
+                content,
+                ..
+            } => serde_json::from_str(content).ok(),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        results
+            .iter()
+            .any(|result| result["projects"]["projects"][0]["id"] == "project-taco")
+    );
+    assert!(
+        results
+            .iter()
+            .any(|result| result["remote_thread_id"] == "thread-code")
+    );
+
+    let requests = server.received_requests().await.unwrap();
+    let waits = requests
+        .iter()
+        .filter(|request| {
+            request.body_json::<Value>().unwrap()["params"]["name"] == "t3_thread_wait"
+        })
+        .count();
+    assert_eq!(
+        waits, 2,
+        "the follower must wait again after the first timeout"
+    );
+    let launch = requests
+        .iter()
+        .find(|request| {
+            request
+                .body_json::<Value>()
+                .unwrap()
+                .pointer("/params/name")
+                == Some(&json!("t3_thread_launch"))
+        })
+        .unwrap();
+    assert_eq!(
+        launch.body_json::<Value>().unwrap()["params"]["arguments"]["workspaceStrategy"],
+        json!({"type": "worktree", "branch": "fix/parser"})
+    );
+    assert_eq!(
+        launch.body_json::<Value>().unwrap()["params"]["arguments"]["modelSelection"],
+        json!({"instanceId": "opencode", "model": "opencode/deepseek-v4.1-flash-free"})
+    );
+    assert_eq!(
+        launch.headers["authorization"],
+        format!("Bearer {EDGE_TOKEN}")
+    );
+    assert_eq!(
+        launch.headers["t3-sender-thread"],
+        format!("taco/{parent}/main")
+    );
+}
+
+async fn wait_for<T>(mut read: impl FnMut() -> Option<T>) -> T {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(value) = read() {
+                return value;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn mcp_reopens_an_expired_session_before_repeating_the_call() {
+    let server = MockServer::start().await;
+    let sessions = AtomicUsize::new(0);
+    Mock::given(path("/mcp"))
+        .and(body_partial_json(json!({"method": "initialize"})))
+        .respond_with(move |_: &Request| {
+            let index = sessions.fetch_add(1, Ordering::Relaxed);
+            initialize_mcp(if index == 0 { "expired" } else { "fresh" })
+        })
+        .expect(2)
+        .mount(&server)
+        .await;
+    for session in ["expired", "fresh"] {
+        Mock::given(path("/mcp"))
+            .and(header("mcp-session-id", session))
+            .and(body_partial_json(
+                json!({"method": "notifications/initialized"}),
+            ))
+            .respond_with(ResponseTemplate::new(202))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/mcp"))
+            .and(header("mcp-session-id", session))
+            .and(body_partial_json(json!({
+                "method": "tools/call",
+                "params": {"name": "t3_project_list"}
+            })))
+            .respond_with(move |request: &Request| {
+                if session == "expired" {
+                    ResponseTemplate::new(404)
+                } else {
+                    respond_to_tool(&request.body_json::<Value>().unwrap())
+                }
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+
+    let settings = SubagentSettings::from_document(&json!({
+        "subagents": { "peers": { "peer": { "url": server.uri() } } }
+    }))
+    .unwrap();
+    let mcp = T3McpClient::new(BridgeBroker::new()).unwrap();
+    let result = mcp
+        .call_tool(
+            &settings.peers["peer"],
+            None,
+            "t3_project_list",
+            json!({}),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["projects"][0]["id"], "project-taco");
+}
+
+#[tokio::test]
+async fn oauth_pairing_code_exchanges_once_under_concurrent_calls() {
+    let server = MockServer::start().await;
+    let minted = "minted-mcp-oauth-token";
+    Mock::given(path("/oauth/mcp/register"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "client_id": "taco-c1" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/oauth/mcp/decision"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "redirectTo": "http://127.0.0.1:19876/callback?code=auth-code-1&state=taco"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/oauth/mcp/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "access_token": minted })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/mcp"))
+        .respond_with(move |req: &Request| {
+            let auth = req
+                .headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if auth != format!("Bearer {minted}") {
+                return ResponseTemplate::new(401)
+                    .set_body_json(json!({ "error": "invalid_mcp_credential" }));
+            }
+            let rpc: Value = req.body_json().unwrap();
+            match rpc["method"].as_str() {
+                Some("initialize") => initialize_mcp("oauth-sess"),
+                Some("notifications/initialized") => ResponseTemplate::new(202),
+                Some("tools/call") => respond_to_tool(&rpc),
+                _ => ResponseTemplate::new(400),
+            }
+        })
+        .mount(&server)
+        .await;
+
+    let settings = SubagentSettings::from_document(&json!({
+        "subagents": { "peers": { "edge": { "url": server.uri(), "token_env": HUB_TOKEN_ENV } } }
+    }))
+    .unwrap();
+    let peer = settings.peers["edge"].clone();
+    let mcp = T3McpClient::new(BridgeBroker::new()).unwrap();
+    let mut joins = Vec::new();
+    for _ in 0..4 {
+        let (mcp, peer) = (mcp.clone(), peer.clone());
+        joins.push(tokio::spawn(async move {
+            mcp.call_tool(
+                &peer,
+                None,
+                "t3_project_list",
+                json!({}),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+        }));
+    }
+    for j in joins {
+        assert_eq!(j.await.unwrap()["projects"][0]["id"], "project-taco");
+    }
+}
+
+async fn mount_interrupt_peer() -> (MockServer, Arc<std::sync::atomic::AtomicBool>) {
+    let server = MockServer::start().await;
+    let allow_interrupt = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = allow_interrupt.clone();
+    Mock::given(path("/mcp"))
+        .respond_with(move |req: &Request| {
+            let rpc: Value = req.body_json().unwrap();
+            match rpc["method"].as_str() {
+                Some("initialize") => initialize_mcp("quota-sess"),
+                Some("notifications/initialized") => ResponseTemplate::new(202),
+                Some("tools/call") => {
+                    if rpc.pointer("/params/name") == Some(&json!("t3_thread_interrupt")) {
+                        if flag.load(Ordering::SeqCst) {
+                            ResponseTemplate::new(200)
+                                .set_body_json(rpc_result(&rpc, json!({"stopped": true})))
+                        } else {
+                            ResponseTemplate::new(502).set_body_string("gateway error")
+                        }
+                    } else {
+                        respond_to_tool(&rpc)
+                    }
+                }
+                _ => ResponseTemplate::new(400),
+            }
+        })
+        .mount(&server)
+        .await;
+    (server, allow_interrupt)
+}
+
+#[tokio::test]
+async fn quota_reservation_failed_cancel_and_settlement_fencing_preserve_task_truth() {
+    let (server, allow_interrupt) = mount_interrupt_peer().await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut doc = configuration();
+    doc["subagents"] = json!({
+        "max_concurrent": 1,
+        "peers": { "box": { "url": server.uri() } }
+    });
+    prepare_home(dir.path(), &doc).await;
+    let store = Arc::new(open_store(dir.path()).await);
+    let node = store.node().await.unwrap().id;
+    let provider = ScriptedProvider::new(vec![]);
+    let runtime = factory_runtime(fixture(provider.clone(), provider));
+    let mut reg_deps = registry_deps(store.clone(), runtime, FACTORY_BYTES);
+    reg_deps
+        .host_tool_names
+        .extend(subagent_tool_specs().unwrap().into_iter().map(|s| s.name));
+    let (_dev, registry) = open_home(dir.path(), store.clone(), reg_deps, doc).await;
+    let subagents = Subagents::open(
+        dir.path().join("subagents.db"),
+        registry,
+        store,
+        Arc::new(SystemClock),
+    )
+    .await
+    .unwrap();
     let tools = subagent_tools(subagents.clone()).unwrap();
-    let call_ctx = || CallContext {
-        session: session_id,
-        working_dir: WorkingDir::new(node, root.to_path_buf()).unwrap(),
+    let spawn_tool = tools
+        .iter()
+        .find(|t| t.spec().name == "subagent_spawn")
+        .unwrap();
+    let cancel_tool = tools
+        .iter()
+        .find(|t| t.spec().name == "subagent_cancel")
+        .unwrap();
+    let session = SessionId::new();
+    let ctx = || CallContext {
+        session,
+        working_dir: WorkingDir::new(node, dir.path().to_path_buf()).unwrap(),
         call: CallId::new(),
         cancel: CancellationToken::new(),
         result_budget: 65_536,
     };
 
-    let peers_val = unwrap_ok(
-        tools[0]
-            .call(
-                call_ctx(),
-                serde_json::from_value(json!({ "peer": "ipv6-direct" })).unwrap(),
-            )
-            .await,
-    );
-    assert_eq!(peers_val["projects"]["projects"][0]["id"], "proj-taco");
-
-    let spawn_val = unwrap_ok(
-        tools[1]
-            .call(
-                call_ctx(),
-                serde_json::from_value(json!({
-                    "peer": "nat-laptop",
-                    "title": "Fix parser bug in worktree",
-                    "role": "implementation",
-                    "isolation": "worktree",
-                    "branch": "fix/parser",
-                    "base_ref": "HEAD",
-                    "task": "Fix parser bug and run cargo test.",
-                    "wait": false
-                }))
-                .unwrap(),
-            )
-            .await,
-    );
-    assert_eq!(spawn_val["status"], "running");
-    assert_eq!(
-        t3_state.lock().unwrap().launched[0]["workspaceStrategy"]["type"],
-        "worktree"
-    );
-
-    let entries = tokio::time::timeout(Duration::from_secs(10), finish(rx))
+    let Outcome::Ok { value: first, .. } = spawn_tool
+        .call(
+            ctx(),
+            serde_json::from_value(json!({"peer":"box","title":"t1","task":"run 1"})).unwrap(),
+        )
         .await
-        .unwrap();
-    assert!(entries.iter().any(|e| matches!(
-        &e.body,
-        EntryBody::EventConsumed {
-            event: Event {
-                body: EventBody::Pulse { cycle: PulseKind::Subagent, text },
-                ..
-            }
-        } if text.contains("t3-thread://v2/env-edge/thr-1")
-            && text.contains("Implemented fix & passed cargo test")
-    )));
-}
-
-async fn attach_bridge_worker(
-    supervisor: &SubagentSupervisor,
-    t3_url: &str,
-    token_val: &str,
-) -> CancellationToken {
-    let hub_addr = wait_for_hub(supervisor).await;
-    let hub_url = if hub_addr.is_ipv6() {
-        format!("http://[::1]:{}", hub_addr.port())
-    } else {
-        format!("http://127.0.0.1:{}", hub_addr.port())
+    else {
+        panic!("expected first spawn Ok");
     };
-    let stop_bridge = CancellationToken::new();
-    let stop_bridge_bg = stop_bridge.clone();
-    let t3_target = t3_url.to_owned();
-    let tok_owned = token_val.to_owned();
-    tokio::spawn(async move {
-        let _ = run_bridge_worker(
-            BridgeWorkerConfig {
-                hub_url,
-                peer: "nat-laptop".into(),
-                bridge_token: tok_owned.clone(),
-                target_url: t3_target,
-                target_token: Some(tok_owned),
-            },
-            stop_bridge_bg,
+    let task_id = first["task_id"].as_str().unwrap().to_owned();
+
+    // Second spawn hits max_concurrent = 1 and is refused cleanly.
+    let second = spawn_tool
+        .call(
+            ctx(),
+            serde_json::from_value(json!({"peer":"box","title":"t2","task":"run 2"})).unwrap(),
         )
         .await;
-    });
-    tokio::time::sleep(Duration::from_millis(120)).await;
-    stop_bridge
-}
+    assert!(matches!(second, Outcome::Failed { failure } if failure.code == code::TOOL_REFUSED));
 
-async fn wait_for_hub(supervisor: &SubagentSupervisor) -> SocketAddr {
-    for _ in 0..50 {
-        if let Some(addr) = supervisor.hub_local_addr() {
-            return addr;
-        }
-        tokio::time::sleep(Duration::from_millis(30)).await;
-    }
-    supervisor.hub_local_addr().unwrap()
+    // Failed remote interrupt leaves the task Running instead of falsely marking it Cancelled.
+    let failed_cancel = cancel_tool
+        .call(
+            ctx(),
+            serde_json::from_value(json!({"task_id": task_id})).unwrap(),
+        )
+        .await;
+    assert!(matches!(failed_cancel, Outcome::Failed { .. }));
+    assert_eq!(
+        subagents
+            .store()
+            .get(&task_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        TaskStatus::Running
+    );
+
+    // Successful cancel transitions to Cancelled, and a late follower settle is fenced out.
+    allow_interrupt.store(true, Ordering::SeqCst);
+    let ok_cancel = cancel_tool
+        .call(
+            ctx(),
+            serde_json::from_value(json!({"task_id": task_id})).unwrap(),
+        )
+        .await;
+    assert!(matches!(ok_cancel, Outcome::Ok { .. }));
+    let (after_late, transitioned) = subagents
+        .store()
+        .settle(
+            &task_id,
+            1,
+            TaskStatus::Completed,
+            "late".into(),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    assert!(!transitioned);
+    assert_eq!(after_late.unwrap().status, TaskStatus::Cancelled);
 }

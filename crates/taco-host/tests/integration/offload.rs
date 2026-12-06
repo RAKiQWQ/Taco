@@ -14,7 +14,7 @@ use taco_host::{
     OffloadAccess,
     development::{Development, FactorySources, Manual, Sdk},
     native_tools_with_offload,
-    offload::{BuildTarget, OffloadBackend, OffloadSettings, RemoteCommand, SshSettings},
+    offload::{OffloadBackend, RemoteCommand, SshSettings},
 };
 use taco_kernel::{CallContext, RegistryDeps, Store};
 use tokio_util::sync::CancellationToken;
@@ -189,27 +189,38 @@ impl MockSprite {
     }
 }
 
-#[test]
-fn offload_settings_validate_backend_and_paths() {
-    let absent = OffloadSettings::from_document(&json!({})).unwrap();
-    assert_eq!(absent.build, BuildTarget::Local);
-    assert!(!absent.shell);
+#[tokio::test]
+async fn registry_admission_rejects_invalid_offload_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = configuration();
+    prepare_home(dir.path(), &doc).await;
+    let store = Arc::new(open_store(dir.path()).await);
+    let provider = ScriptedProvider::new(vec![]);
+    let runtime = factory_runtime(fixture(provider.clone(), provider));
+    let reg_deps = registry_deps(store.clone(), runtime, FACTORY_BYTES);
+    let (_dev, registry) = open_home(dir.path(), store, reg_deps, doc).await;
 
-    let missing_backend = OffloadSettings::from_document(&json!({
-        "offload": { "build": "remote" }
-    }));
-    assert!(missing_backend.is_err());
+    let mut missing_backend = configuration();
+    missing_backend["offload"] = json!({ "build": "remote" });
+    assert!(
+        submit(&registry, configuration_request(missing_backend))
+            .await
+            .is_err()
+    );
 
-    let relative_dir = OffloadSettings::from_document(&json!({
-        "offload": {
-            "backend": {
-                "kind": "sprites",
-                "sprite": "taco-builder",
-                "work_dir": "relative/path"
-            }
+    let mut relative_dir = configuration();
+    relative_dir["offload"] = json!({
+        "backend": {
+            "kind": "sprites",
+            "sprite": "taco-builder",
+            "work_dir": "relative/path"
         }
-    }));
-    assert!(relative_dir.is_err());
+    });
+    assert!(
+        submit(&registry, configuration_request(relative_dir))
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -354,6 +365,26 @@ async fn assert_checkpointed_remote_shell(
         std::fs::read_to_string(workspace.join("result.txt")).unwrap(),
         "processed:payload-42"
     );
+
+    // Post-exec download failure settles as Outcome::Unknown because remote execution already ran.
+    let ambiguous = shell_tool
+        .call(
+            CallContext {
+                session: SessionId::new(),
+                working_dir: WorkingDir::new(node_id, workspace).unwrap(),
+                call: CallId::new(),
+                cancel: CancellationToken::new(),
+                result_budget: 65_536,
+            },
+            serde_json::from_value(json!({
+                "command": "process-remote-job",
+                "target": "remote",
+                "download": ["nonexistent-artifact.bin"]
+            }))
+            .unwrap(),
+        )
+        .await;
+    assert!(matches!(ambiguous, Outcome::Unknown { .. }));
 }
 
 #[tokio::test]

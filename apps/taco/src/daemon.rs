@@ -17,6 +17,9 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 pub(crate) async fn serve(paths: Paths) -> Result<()> {
+    if !paths.data().exists() && crate::lifecycle::has_env_bootstrap() {
+        crate::lifecycle::init(&paths).await?;
+    }
     // Hold the same file through startup, shutdown and socket removal. Never unlink it.
     let lock = tokio::fs::OpenOptions::new()
         .write(true)
@@ -50,7 +53,6 @@ async fn run(listener: UnixListener, paths: &Paths) -> Result<()> {
     let application = compose_root::compose(paths).await?;
     let kernel = application.kernel.clone();
     let stop = CancellationToken::new();
-    crate::lifecycle::maybe_auto_apply(&application, &stop).await;
     let mut connections = JoinSet::new();
     tracing::info!(socket = %paths.socket().display(), "Taco ready");
     let accept_result: Result<()> = loop {

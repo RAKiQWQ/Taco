@@ -16,6 +16,51 @@ pub const SUBAGENT_INSPECT_TOOL: &str = "subagent_inspect";
 /// Tool name interrupting and cancelling a remote subagent task.
 pub const SUBAGENT_CANCEL_TOOL: &str = "subagent_cancel";
 
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum IsolationKind {
+    Root,
+    Worktree,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SendMode {
+    #[default]
+    Auto,
+    Queue,
+    Steer,
+    Restart,
+}
+
+impl SendMode {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Queue => "queue",
+            Self::Steer => "steer",
+            Self::Restart => "restart",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum InspectView {
+    #[default]
+    Messages,
+    Activity,
+}
+
+impl InspectView {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Messages => "messages",
+            Self::Activity => "activity",
+        }
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PeersArgs {
@@ -38,8 +83,8 @@ pub(super) struct SpawnArgs {
     pub project_id: Option<String>,
     /// Launch in a fresh T3 scratch workspace when no `project_id` is targeted.
     pub scratch: Option<bool>,
-    /// Workspace checkout strategy on the remote project: `"root"` or `"worktree"`.
-    pub isolation: Option<String>,
+    /// Workspace checkout strategy on the remote project (`"root"` or `"worktree"`).
+    pub isolation: Option<IsolationKind>,
     /// Optional branch name when `isolation = "worktree"`.
     pub branch: Option<String>,
     /// Optional base git ref when `isolation = "worktree"` (for example `"HEAD"` or `"origin/main"`).
@@ -48,9 +93,10 @@ pub(super) struct SpawnArgs {
     pub provider: Option<String>,
     /// Optional remote `model` ID override.
     pub model: Option<String>,
-    /// Wait synchronously up to `timeout_ms` before returning (`false` by default for async background follow).
+    /// Wait synchronously up to `timeout_ms` before returning (`false` by default for async follow).
     pub wait: Option<bool>,
     /// Bounded wait timeout in milliseconds (`1000..=45000`, default `30000`) when `wait = true`.
+    #[schemars(range(min = 1000, max = 45000))]
     pub timeout_ms: Option<u64>,
 }
 
@@ -62,7 +108,7 @@ pub(super) struct SendArgs {
     /// Follow-up task or mid-turn steering note.
     pub message: String,
     /// Delivery mode on the remote T3 thread: `"auto"` (default), `"queue"`, `"steer"`, or `"restart"`.
-    pub mode: Option<String>,
+    pub mode: Option<SendMode>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -72,17 +118,19 @@ pub(super) struct WaitArgs {
     #[schemars(length(min = 1, max = 16))]
     pub task_ids: Vec<String>,
     /// Bounded wait timeout in milliseconds (`1000..=45000`, default `30000`).
+    #[schemars(range(min = 1000, max = 45000))]
     pub timeout_ms: Option<u64>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct InspectArgs {
-    /// Optional `task_id` to inspect live on its remote T3 Code peer; omit to list this Session's tasks.
+    /// Optional `task_id` to inspect live on its remote T3 Code peer; omit to list Session tasks.
     pub task_id: Option<String>,
     /// Timeline view when `task_id` is given: `"messages"` (default) or `"activity"`.
-    pub view: Option<String>,
+    pub view: Option<InspectView>,
     /// Max items to return (`1..=50`, default `10`).
+    #[schemars(range(min = 1, max = 50))]
     pub limit: Option<u32>,
 }
 
@@ -126,7 +174,7 @@ pub fn subagent_tool_specs() -> Result<Vec<ToolSpec>, SchemaError> {
         ToolSpec::of::<CancelArgs>(
             SUBAGENT_CANCEL_TOOL,
             "Interrupt (`t3_thread_interrupt`) a running remote subagent task and mark it cancelled.",
-            Effect::Idempotent,
+            Effect::SideEffect,
         )?,
     ])
 }

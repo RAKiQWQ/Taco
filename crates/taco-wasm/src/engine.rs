@@ -1,10 +1,11 @@
-//! One Wasmtime engine for all plugins.
+//! One Wasmtime engine for all plugins, plus host memory and cgroup limit detection.
 //!
 //! A dedicated thread, the epoch clock, ticks at a short fixed interval while any call may run
 //! guest code, and sleeps otherwise. Guest code yields at every tick, so a timeout or cancellation
 //! can stop even a guest stuck in a loop.
 use crate::{WasmError, limits};
 use std::{
+    path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread::JoinHandle,
 };
@@ -65,19 +66,23 @@ impl Drop for Ticking<'_> {
 }
 
 impl WasmEngine {
-    pub fn new() -> Result<Self, WasmError> {
-        let low_resource = low_resource_host();
-        let ultra_low = ultra_low_memory_host();
-        let mut cache_cfg = wasmtime::CacheConfig::new();
-        if let Some(cache_dir) = wasm_cache_directory()
-            && std::fs::create_dir_all(&cache_dir).is_ok()
-        {
-            cache_cfg.with_directory(cache_dir);
-        }
-        let cache = wasmtime::Cache::new(cache_cfg).map_err(WasmError::Engine)?;
+    pub fn new(cache_dir: Option<PathBuf>) -> Result<Self, WasmError> {
+        let low_resource = is_low_memory_host();
+        let ultra_low = is_ultra_low_memory_host();
         let mut config = wasmtime::Config::new();
+        let explicit_cache = std::env::var_os("TACO_WASM_CACHE_DIR")
+            .map(PathBuf::from)
+            .or(cache_dir);
+        if let Some(dir) = explicit_cache
+            && std::fs::create_dir_all(&dir).is_ok()
+        {
+            let mut cache_cfg = wasmtime::CacheConfig::new();
+            cache_cfg.with_directory(dir);
+            if let Ok(cache) = wasmtime::Cache::new(cache_cfg) {
+                config.cache(Some(cache));
+            }
+        }
         config
-            .cache(Some(cache))
             .wasm_component_model_async(true)
             .epoch_interruption(true)
             // Dynamic linear memory avoids reserving 4 GiB of virtual space per plugin Store on
@@ -131,41 +136,40 @@ impl WasmEngine {
     }
 }
 
-/// Whether Cranelift should compile single-threaded to avoid memory spikes on constrained hosts.
-pub(crate) fn low_resource_host() -> bool {
-    if std::env::var_os("TACO_LOW_MEMORY")
-        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-    {
+fn forced_low_memory() -> bool {
+    std::env::var_os("TACO_LOW_MEMORY").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+/// Whether this process runs under an ultra-constrained memory ceiling (`<= 512 MiB` or forced).
+pub fn is_ultra_low_memory_host() -> bool {
+    forced_low_memory() || effective_memory_mib().is_some_and(|mib| mib <= 512)
+}
+
+/// Whether this process runs on a low-resource host (`<= 2 GiB` effective RAM or `<= 2` cores).
+pub fn is_low_memory_host() -> bool {
+    if is_ultra_low_memory_host() {
         return true;
     }
     if std::thread::available_parallelism().is_ok_and(|cores| cores.get() <= 2) {
         return true;
     }
-    linux_total_memory_mib().is_some_and(|mib| mib <= 2048)
+    effective_memory_mib().is_some_and(|mib| mib <= 2048)
 }
 
-/// Hosts at or below 1 GiB physical RAM (such as 256M-512M microVMs) strip Wasm symbol tables.
-fn ultra_low_memory_host() -> bool {
-    if std::env::var_os("TACO_LOW_MEMORY")
-        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-    {
-        return true;
-    }
-    linux_total_memory_mib().is_some_and(|mib| mib <= 1024)
+/// Effective memory ceiling in MiB: minimum of Linux `MemTotal` and active cgroup v1/v2 limits.
+pub fn effective_memory_mib() -> Option<u64> {
+    let host_bytes = linux_memtotal_bytes();
+    let cgroup_bytes = linux_cgroup_limit_bytes();
+    let effective = match (host_bytes, cgroup_bytes) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }?;
+    Some(effective.div_ceil(1024 * 1024))
 }
 
-fn wasm_cache_directory() -> Option<std::path::PathBuf> {
-    if let Some(explicit) = std::env::var_os("TACO_WASM_CACHE_DIR") {
-        return Some(std::path::PathBuf::from(explicit));
-    }
-    std::env::var_os("TACO_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".taco")))
-        .map(|home| home.join(".data").join("wasm-cache"))
-}
-
-/// Total physical memory reported by `/proc/meminfo` on Linux, in MiB.
-fn linux_total_memory_mib() -> Option<u64> {
+fn linux_memtotal_bytes() -> Option<u64> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;
     let kib = text
         .lines()
@@ -174,7 +178,74 @@ fn linux_total_memory_mib() -> Option<u64> {
         .next()?
         .parse::<u64>()
         .ok()?;
-    Some(kib / 1024)
+    kib.checked_mul(1024)
+}
+
+fn linux_cgroup_limit_bytes() -> Option<u64> {
+    let mut best: Option<u64> = None;
+    let mut consider = |path: &Path| {
+        if let Some(val) = read_cgroup_limit_file(path) {
+            best = Some(best.map_or(val, |cur| cur.min(val)));
+        }
+    };
+    consider(Path::new("/sys/fs/cgroup/memory.max"));
+    consider(Path::new("/sys/fs/cgroup/memory/memory.limit_in_bytes"));
+    if let Ok(cg) = std::fs::read_to_string("/proc/self/cgroup") {
+        for line in cg.lines() {
+            let mut parts = line.splitn(3, ':');
+            let _id = parts.next();
+            let controllers = parts.next().unwrap_or("");
+            let rel = parts.next().unwrap_or("").trim_start_matches('/');
+            if controllers.is_empty() {
+                walk_cgroup_ancestors(
+                    Path::new("/sys/fs/cgroup"),
+                    rel,
+                    "memory.max",
+                    &mut consider,
+                );
+            } else if controllers.split(',').any(|c| c == "memory") {
+                walk_cgroup_ancestors(
+                    Path::new("/sys/fs/cgroup/memory"),
+                    rel,
+                    "memory.limit_in_bytes",
+                    &mut consider,
+                );
+            }
+        }
+    }
+    best
+}
+
+fn walk_cgroup_ancestors(base: &Path, rel: &str, filename: &str, consider: &mut impl FnMut(&Path)) {
+    let mut current = if rel.is_empty() {
+        base.to_path_buf()
+    } else {
+        base.join(rel)
+    };
+    loop {
+        consider(&current.join(filename));
+        if current == base {
+            break;
+        }
+        let Some(parent) = current.parent() else {
+            break;
+        };
+        if !parent.starts_with(base) {
+            break;
+        }
+        current = parent.to_path_buf();
+    }
+}
+
+fn read_cgroup_limit_file(path: &Path) -> Option<u64> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "max" {
+        return None;
+    }
+    let bytes = trimmed.parse::<u64>().ok()?;
+    // Ignore cgroup v1 unlimited sentinel values (>= 1 EiB).
+    (bytes > 0 && bytes < (1_u64 << 60)).then_some(bytes)
 }
 
 impl Drop for WasmEngine {

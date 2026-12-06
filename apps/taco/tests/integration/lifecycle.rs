@@ -5,7 +5,10 @@ use std::{path::Path, time::Duration};
 use taco_core::{Entry, EntryBody, EventBody, SessionRecord};
 use tokio::{io::AsyncReadExt, net::TcpListener, sync::oneshot};
 use tokio_util::sync::CancellationToken;
-use wiremock::{Mock, MockServer, matchers::path};
+use wiremock::{
+    Mock, MockServer,
+    matchers::{body_partial_json, path},
+};
 
 async fn command(home: &Path, args: &[&str]) -> std::process::Output {
     tokio::time::timeout(
@@ -146,4 +149,144 @@ async fn archive_releases_the_name_but_keeps_history_addressable_by_id() {
         serde_json::to_value(entries).unwrap()
     );
     daemon.stop().await;
+}
+
+#[tokio::test]
+async fn migration_restores_the_session_log_plan_and_registered_model() {
+    let service = MockServer::start().await;
+    embeddings(&service).await;
+    Mock::given(path("/chat/completions"))
+        .and(body_partial_json(json!({ "model": "mock" })))
+        .respond_with(response(
+            json!({ "role": "assistant", "content": "The migration record is ready." }),
+            "stop",
+        ))
+        .mount(&service)
+        .await;
+    let mut source = Daemon::start(&service, "openai-compatible").await;
+    let home = source.root.path();
+    let sent = cli(home, &["send", "--wait", "Keep this migration record."]).await;
+    assert_eq!(sent["end"]["kind"], "completed");
+    let session = sent["session_id"].as_str().unwrap();
+    let log = cli(home, &["log", "--session", session]).await;
+    let plan = cli(home, &["inspect", "--session", session]).await;
+
+    source.stop().await;
+    let home = source.root.path();
+    tokio::fs::write(home.join("workspace/notes.txt"), "keep-workspace-artifact")
+        .await
+        .unwrap();
+    tokio::fs::create_dir_all(home.join(".data/target"))
+        .await
+        .unwrap();
+    tokio::fs::write(home.join(".data/target/build.tmp"), "ephemeral")
+        .await
+        .unwrap();
+    tokio::fs::write(home.join("config.toml"), "[unapplied")
+        .await
+        .unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let archive = scratch.path().join("backup.taco.zst");
+    let archive_str = archive.to_str().unwrap();
+    for (dir, operation) in [(home, "export"), (dest.path(), "import")] {
+        let output = command(dir, &[operation, archive_str]).await;
+        assert!(
+            output.status.success(),
+            "{operation}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert_eq!(
+        tokio::fs::read_to_string(dest.path().join("workspace/notes.txt"))
+            .await
+            .unwrap(),
+        "keep-workspace-artifact"
+    );
+    assert!(!dest.path().join(".data/target").exists());
+
+    // Importing a corrupt archive fails cleanly without clobbering the restored home.
+    let bad_archive = scratch.path().join("corrupt.taco.zst");
+    tokio::fs::write(&bad_archive, b"not-a-valid-zst-bundle")
+        .await
+        .unwrap();
+    let bad = command(dest.path(), &["import", bad_archive.to_str().unwrap()]).await;
+    assert!(!bad.status.success());
+
+    let mut restored = Daemon::start_home(dest).await;
+    let home = restored.root.path();
+    assert_eq!(cli(home, &["log", "--session", session]).await, log);
+    assert_eq!(cli(home, &["inspect", "--session", session]).await, plan);
+    let resumed = cli(home, &["send", "--session", session, "--wait", "Continue."]).await;
+    assert_eq!(resumed["session_id"], session);
+    assert_eq!(resumed["end"]["kind"], "completed");
+    restored.stop().await;
+}
+
+#[tokio::test]
+async fn env_bootstrap_initializes_empty_home_once_and_restart_preserves_running_generation() {
+    let service = MockServer::start().await;
+    let home_dir = tempfile::tempdir().unwrap();
+
+    let (mut first, _err1) = spawn_env_daemon(home_dir.path(), &service.uri()).await;
+    let status1 = cli(home_dir.path(), &["status", "--json"]).await;
+    assert_eq!(status1["registration"], 1);
+    first.kill().await.unwrap();
+    first.wait().await.unwrap();
+
+    // Leave an uncommitted edit in config.toml while stopped, then restart `serve` with env vars.
+    let edited = tokio::fs::read_to_string(home_dir.path().join("config.toml"))
+        .await
+        .unwrap()
+        .replace("max_rounds = 24", "max_rounds = 12");
+    tokio::fs::write(home_dir.path().join("config.toml"), edited)
+        .await
+        .unwrap();
+
+    let (mut second, _err2) = spawn_env_daemon(home_dir.path(), &service.uri()).await;
+    let status2 = cli(home_dir.path(), &["status", "--json"]).await;
+    assert_eq!(
+        status2["registration"], 1,
+        "restart must never auto-apply uncommitted home edits"
+    );
+    assert_eq!(status2["configuration"]["home"]["state"], "changed");
+    assert_eq!(status2["needs_attention"][0]["kind"], "unregistered");
+    second.kill().await.unwrap();
+    second.wait().await.unwrap();
+}
+
+async fn spawn_env_daemon(
+    home: &Path,
+    base_url: &str,
+) -> (
+    tokio::process::Child,
+    tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStderr>>,
+) {
+    use tokio::io::AsyncBufReadExt;
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_taco"))
+        .arg("serve")
+        .env("TACO_HOME", home)
+        .env("TACO_BASE_URL", base_url)
+        .env("TACO_MODEL", "mock")
+        .env("TACO_API_KEY", "test-key")
+        .env("TACO_TIMEZONE", "UTC")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stderr = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let mut ready = false;
+        while let Some(line) = stderr.next_line().await.unwrap() {
+            if line.contains("Taco ready") {
+                ready = true;
+                break;
+            }
+        }
+        assert!(ready, "daemon exited before Taco ready");
+    })
+    .await
+    .unwrap();
+    (child, stderr)
 }

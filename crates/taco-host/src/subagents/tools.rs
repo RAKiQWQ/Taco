@@ -9,15 +9,15 @@ pub use specs::{
 
 use super::{
     Subagents,
-    mcp::SenderThread,
+    mcp::{McpError, SenderThread},
     settings::{PeerSettings, PeerTransport},
-    store::{NewSubagentTask, SubagentTask},
+    store::{NewReservation, SubagentStoreError, SubagentTask},
 };
 use crate::tools::failure::failure;
 use async_trait::async_trait;
 use control::{handle_cancel, handle_inspect, handle_wait, into_outcome, wait_one};
 use serde_json::{Map, Value, json};
-use specs::{PeersArgs, SendArgs, SpawnArgs};
+use specs::{IsolationKind, PeersArgs, SendArgs, SpawnArgs};
 use std::sync::Arc;
 use taco_core::{Failure, NativeCode, Outcome, SchemaError, ToolSpec, code, parse_arguments};
 use taco_kernel::{CallContext, Tool};
@@ -44,6 +44,37 @@ pub fn subagent_tools(subagents: Arc<Subagents>) -> Result<Vec<Arc<dyn Tool>>, S
             }) as Arc<dyn Tool>
         })
         .collect())
+}
+
+pub(super) enum ToolExit {
+    Failed(Failure),
+    Unknown(Failure),
+}
+
+impl From<Failure> for ToolExit {
+    fn from(f: Failure) -> Self {
+        Self::Failed(f)
+    }
+}
+
+pub(super) fn mcp_readonly_exit(err: McpError) -> ToolExit {
+    match err {
+        McpError::MissingSecret(var) => ToolExit::Failed(failure(
+            code::CREDENTIAL_UNAVAILABLE,
+            format!("environment variable `{var}` is not set or empty"),
+        )),
+        McpError::Cancelled => {
+            ToolExit::Failed(failure(code::CANCELLED, "remote MCP call cancelled"))
+        }
+        other => ToolExit::Failed(failure(code::TOOL_FAILED, other.to_string())),
+    }
+}
+
+pub(super) fn mcp_side_effect_exit(err: McpError) -> ToolExit {
+    if err.is_ambiguous() {
+        return ToolExit::Unknown(failure(code::TOOL_FAILED, err.to_string()));
+    }
+    mcp_readonly_exit(err)
 }
 
 #[derive(Clone, Copy)]
@@ -88,28 +119,29 @@ impl Tool for SubagentTool {
     }
 }
 
-pub(super) fn sender_from(ctx: &CallContext) -> SenderThread {
+pub(super) async fn sender_from(subagents: &Subagents, ctx: &CallContext) -> SenderThread {
+    let session_name = subagents.session_name(ctx.session).await;
     SenderThread {
         session_id: ctx.session.to_string(),
-        session_name: ctx.session.to_string(),
+        session_name,
     }
 }
 
-pub(super) fn require_peer(subagents: &Subagents, name: &str) -> Result<PeerSettings, Failure> {
+pub(super) fn require_peer(subagents: &Subagents, name: &str) -> Result<PeerSettings, ToolExit> {
     let settings = subagents
         .current_settings()
-        .map_err(|e| failure(code::PLUGIN_REJECTED, e.to_string()))?;
+        .map_err(|e| ToolExit::Failed(failure(code::CONFIG_INVALID, e.to_string())))?;
     if !settings.enabled {
-        return Err(failure(
+        return Err(ToolExit::Failed(failure(
             code::TOOL_REFUSED,
             "`[subagents]` is not enabled in `config.toml`",
-        ));
+        )));
     }
     settings.peers.get(name).cloned().ok_or_else(|| {
-        failure(
+        ToolExit::Failed(failure(
             code::TOOL_INVALID_ARGUMENTS,
             format!("unknown peer `{name}` (call `subagent_peers` to list configured peers)"),
-        )
+        ))
     })
 }
 
@@ -117,23 +149,24 @@ pub(super) async fn require_owned_task(
     subagents: &Subagents,
     ctx: &CallContext,
     task_id: &str,
-) -> Result<SubagentTask, Failure> {
+) -> Result<SubagentTask, ToolExit> {
     let task = subagents
         .store()
         .get(task_id)
         .await
-        .map_err(|e| failure(code::TOOL_FAILED, e))?
+        .map_err(|e| ToolExit::Failed(failure(code::TOOL_FAILED, e.to_string())))?
+        .filter(|t| t.status != super::store::TaskStatus::Starting)
         .ok_or_else(|| {
-            failure(
+            ToolExit::Failed(failure(
                 code::TOOL_INVALID_ARGUMENTS,
                 format!("unknown subagent task `{task_id}`"),
-            )
+            ))
         })?;
     if task.parent_session_id != ctx.session {
-        return Err(failure(
+        return Err(ToolExit::Failed(failure(
             code::TOOL_REFUSED,
             format!("subagent task `{task_id}` belongs to another Session"),
-        ));
+        )));
     }
     Ok(task)
 }
@@ -142,19 +175,25 @@ async fn handle_peers(
     subagents: &Subagents,
     ctx: &CallContext,
     arguments: Map<String, Value>,
-) -> Result<Value, Failure> {
+) -> Result<Value, ToolExit> {
     let args: PeersArgs = parse_arguments(arguments)?;
     let settings = subagents
         .current_settings()
-        .map_err(|e| failure(code::PLUGIN_REJECTED, e.to_string()))?;
+        .map_err(|e| ToolExit::Failed(failure(code::CONFIG_INVALID, e.to_string())))?;
     if let Some(name) = args.peer {
         let peer = require_peer(subagents, &name)?;
-        let sender = sender_from(ctx);
+        let sender = sender_from(subagents, ctx).await;
         let caps = subagents
             .mcp()
-            .call_tool(&peer, Some(&sender), "orchestrator_capabilities", json!({}))
+            .call_tool(
+                &peer,
+                Some(&sender),
+                "orchestrator_capabilities",
+                json!({}),
+                &ctx.cancel,
+            )
             .await
-            .map_err(|e| failure(code::TOOL_FAILED, e.to_string()))?;
+            .map_err(mcp_readonly_exit)?;
         let projects = subagents
             .mcp()
             .call_tool(
@@ -162,6 +201,7 @@ async fn handle_peers(
                 Some(&sender),
                 "t3_project_list",
                 json!({ "limit": 25 }),
+                &ctx.cancel,
             )
             .await
             .unwrap_or_else(|e| json!({ "error": e.to_string() }));
@@ -176,10 +216,19 @@ async fn handle_peers(
         .values()
         .map(|p| peer_descriptor(subagents, p))
         .collect();
+    let hub = settings.hub.as_ref().map(|h| {
+        let (bound_addr, problem) = subagents.hub_state();
+        json!({
+            "configured_listen": h.listen,
+            "bound_addr": bound_addr,
+            "problem": problem,
+        })
+    });
     Ok(json!({
         "enabled": settings.enabled,
         "mode": settings.mode,
         "max_concurrent": settings.max_concurrent,
+        "hub": hub,
         "peers": peers,
     }))
 }
@@ -213,67 +262,83 @@ async fn handle_spawn(
     subagents: &Subagents,
     ctx: &CallContext,
     arguments: Map<String, Value>,
-) -> Result<Value, Failure> {
+) -> Result<Value, ToolExit> {
     let args: SpawnArgs = parse_arguments(arguments)?;
     let settings = subagents
         .current_settings()
-        .map_err(|e| failure(code::PLUGIN_REJECTED, e.to_string()))?;
+        .map_err(|e| ToolExit::Failed(failure(code::CONFIG_INVALID, e.to_string())))?;
     let peer = require_peer(subagents, &args.peer)?;
-    let running = subagents
-        .store()
-        .count_running()
-        .await
-        .map_err(|e| failure(code::TOOL_FAILED, e))?;
-    if running >= settings.max_concurrent {
-        return Err(failure(
-            code::TOOL_REFUSED,
-            format!(
-                "max_concurrent ({}) remote subagents reached; wait or cancel an open task first",
-                settings.max_concurrent
-            ),
-        ));
-    }
     let task_id = ulid::Ulid::generate().to_string();
-    let launch_payload = build_launch_payload(&peer, &args, &task_id, ctx)?;
-    let sender = sender_from(ctx);
-    let launched = subagents
-        .mcp()
-        .call_tool(&peer, Some(&sender), "t3_thread_launch", launch_payload)
+    let launch_payload = build_launch_payload(&peer, &args, &task_id, ctx);
+    let sender = sender_from(subagents, ctx).await;
+    subagents
+        .store()
+        .reserve_slot(
+            NewReservation {
+                task_id: task_id.clone(),
+                parent_session_id: ctx.session,
+                parent_session_name: sender.session_name.clone(),
+                peer: peer.name.clone(),
+                title: args.title.clone(),
+                role: args.role.clone(),
+            },
+            settings.max_concurrent,
+        )
         .await
-        .map_err(|e| failure(code::TOOL_FAILED, e.to_string()))?;
-    let remote_thread_id = launched
+        .map_err(|err| match err {
+            SubagentStoreError::QuotaExceeded(_) => {
+                ToolExit::Failed(failure(code::TOOL_REFUSED, err.to_string()))
+            }
+            other => ToolExit::Failed(failure(code::TOOL_FAILED, other.to_string())),
+        })?;
+
+    let launched = match subagents
+        .mcp()
+        .call_tool(
+            &peer,
+            Some(&sender),
+            "t3_thread_launch",
+            launch_payload,
+            &ctx.cancel,
+        )
+        .await
+    {
+        Ok(val) => val,
+        Err(err) => {
+            let _ = subagents.store().abort_starting(&task_id).await;
+            return Err(mcp_side_effect_exit(err));
+        }
+    };
+    let Some(remote_thread_id) = launched
         .get("threadId")
         .or_else(|| launched.pointer("/thread/id"))
         .and_then(Value::as_str)
-        .ok_or_else(|| {
-            failure(
-                code::TOOL_FAILED,
-                format!("`t3_thread_launch` omitted `threadId`: {launched}"),
-            )
-        })?
-        .to_owned();
+        .map(str::to_owned)
+    else {
+        let _ = subagents.store().abort_starting(&task_id).await;
+        return Err(ToolExit::Unknown(failure(
+            code::TOOL_FAILED,
+            format!("`t3_thread_launch` omitted `threadId`: {launched}"),
+        )));
+    };
     let remote_link = launched
         .get("link")
         .and_then(Value::as_str)
         .map(str::to_owned);
     let stored = subagents
         .store()
-        .insert(NewSubagentTask {
-            task_id: task_id.clone(),
-            parent_session_id: ctx.session,
-            parent_session_name: ctx.session.to_string(),
-            peer: peer.name.clone(),
-            remote_thread_id,
-            remote_link,
-            title: args.title,
-            role: args.role,
-        })
+        .activate_started(&task_id, remote_thread_id, remote_link)
         .await
-        .map_err(|e| failure(code::TOOL_FAILED, e))?;
+        .map_err(|e| {
+            ToolExit::Unknown(failure(
+                code::TOOL_FAILED,
+                format!("remote thread launched, but local activation failed: {e}"),
+            ))
+        })?;
 
     if args.wait.unwrap_or(false) {
         let timeout_ms = args.timeout_ms.unwrap_or(30_000).clamp(1_000, 45_000);
-        let settled = wait_one(subagents, &stored, timeout_ms, true).await;
+        let settled = wait_one(subagents, &stored, timeout_ms, true, &ctx.cancel).await;
         subagents.notify_supervisor();
         return Ok(settled);
     }
@@ -286,7 +351,7 @@ fn build_launch_payload(
     args: &SpawnArgs,
     task_id: &str,
     ctx: &CallContext,
-) -> Result<Value, Failure> {
+) -> Value {
     let framed_message = match args
         .role
         .as_deref()
@@ -317,10 +382,10 @@ fn build_launch_payload(
         .or_else(|| peer.default_project_id.clone());
     if let Some(pid) = project_id {
         payload.insert("projectId".into(), Value::String(pid));
-        if let Some(iso) = args.isolation.as_deref() {
+        if let Some(iso) = args.isolation {
             let ws = match iso {
-                "root" => json!({ "type": "root" }),
-                "worktree" => {
+                IsolationKind::Root => json!({ "type": "root" }),
+                IsolationKind::Worktree => {
                     let mut w = Map::new();
                     w.insert("type".into(), Value::String("worktree".into()));
                     if let Some(br) = &args.branch {
@@ -331,12 +396,6 @@ fn build_launch_payload(
                         w.insert("startFromOrigin".into(), Value::Bool(base.contains('/')));
                     }
                     Value::Object(w)
-                }
-                other => {
-                    return Err(failure(
-                        code::TOOL_INVALID_ARGUMENTS,
-                        format!("invalid isolation `{other}` (expected `root` or `worktree`)"),
-                    ));
                 }
             };
             payload.insert("workspaceStrategy".into(), ws);
@@ -357,25 +416,19 @@ fn build_launch_payload(
         }
         payload.insert("modelSelection".into(), Value::Object(sel));
     }
-    Ok(Value::Object(payload))
+    Value::Object(payload)
 }
 
 async fn handle_send(
     subagents: &Subagents,
     ctx: &CallContext,
     arguments: Map<String, Value>,
-) -> Result<Value, Failure> {
+) -> Result<Value, ToolExit> {
     let args: SendArgs = parse_arguments(arguments)?;
     let task = require_owned_task(subagents, ctx, &args.task_id).await?;
     let peer = require_peer(subagents, &task.peer)?;
-    let mode = args.mode.unwrap_or_else(|| "auto".into());
-    if !matches!(mode.as_str(), "auto" | "queue" | "steer" | "restart") {
-        return Err(failure(
-            code::TOOL_INVALID_ARGUMENTS,
-            format!("invalid send mode `{mode}`"),
-        ));
-    }
-    let sender = sender_from(ctx);
+    let mode = args.mode.unwrap_or_default().as_str();
+    let sender = sender_from(subagents, ctx).await;
     let sent = subagents
         .mcp()
         .call_tool(
@@ -388,14 +441,20 @@ async fn handle_send(
                 "mode": mode,
                 "clientRequestId": format!("taco-send:{}:{}", task.task_id, ulid::Ulid::generate()),
             }),
+            &ctx.cancel,
         )
         .await
-        .map_err(|e| failure(code::TOOL_FAILED, e.to_string()))?;
+        .map_err(mcp_side_effect_exit)?;
     let updated = subagents
         .store()
         .mark_followup_running(&task.task_id)
         .await
-        .map_err(|e| failure(code::TOOL_FAILED, e))?
+        .map_err(|e| {
+            ToolExit::Unknown(failure(
+                code::TOOL_FAILED,
+                format!("remote message sent, but local follow-up state update failed: {e}"),
+            ))
+        })?
         .unwrap_or(task);
     subagents.notify_supervisor();
     Ok(json!({

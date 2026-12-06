@@ -55,7 +55,9 @@ pub(crate) async fn compose(paths: &Paths) -> Result<Arc<Application>> {
     let clock = Arc::new(SystemClock);
     let offload = OffloadAccess::new();
     let mut tools = native_tools_with_offload(store.node().await?.id, offload.clone())?;
-    let runtime = Arc::new(WasmRuntime::new()?);
+    let runtime = Arc::new(WasmRuntime::with_cache(Some(
+        paths.data().join("wasm-cache"),
+    ))?);
     let sdk = sdk()?;
     sdk.write(&paths.home).await?;
     let manual = Manual::new(&paths.home, MANUAL_FILES, plugin_limits(), store.clone())?;
@@ -94,9 +96,13 @@ pub(crate) async fn compose(paths: &Paths) -> Result<Arc<Application>> {
     .await?;
     let skills = Skills::new(paths.skills());
     let notepad = Notepad::open(paths.notepad_db(), clock.clone()).await?;
-    let subagents = Subagents::open(paths.subagents_db(), registry.clone(), clock.clone())
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?;
+    let subagents = Subagents::open(
+        paths.subagents_db(),
+        registry.clone(),
+        store.clone(),
+        clock.clone(),
+    )
+    .await?;
     tools.extend(memory_tools(memories.clone())?);
     tools.extend(skill_tools(skills.clone())?);
     tools.extend(notepad_tools(notepad.clone())?);

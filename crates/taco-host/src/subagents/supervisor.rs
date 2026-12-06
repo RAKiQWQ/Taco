@@ -1,12 +1,14 @@
 //! Background supervisor for `[subagents.hub]` and `RemoteDelegation`-style task followers.
+mod poll;
+
+pub(crate) use poll::poll_remote_settlement;
+
 use super::{
-    Subagents,
+    SubagentError, Subagents,
     bridge::start_hub_listener,
-    mcp::{McpError, SenderThread},
     settings::HubSettings,
     store::{SubagentTask, TaskStatus},
 };
-use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     net::SocketAddr,
@@ -15,7 +17,7 @@ use std::{
 };
 use taco_core::{Event, EventBody, EventId, EventSource, PulseKind};
 use taco_kernel::{Accepted, Clock, Kernel};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use tokio_util::sync::CancellationToken;
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(3);
@@ -24,7 +26,6 @@ const MAX_CONSECUTIVE_DEFECTS: u32 = 4;
 
 struct RunningHub {
     settings: HubSettings,
-    bound_addr: SocketAddr,
     stop: CancellationToken,
     handle: JoinHandle<()>,
 }
@@ -33,52 +34,63 @@ struct RunningHub {
 pub struct SubagentSupervisor {
     stop: CancellationToken,
     handle: Mutex<Option<JoinHandle<()>>>,
-    active_hub: Arc<Mutex<Option<RunningHub>>>,
+    subagents: Arc<Subagents>,
 }
 
 impl SubagentSupervisor {
     /// Start supervising `[subagents]` hub listeners and open remote tasks for `kernel`.
     pub fn start(kernel: Arc<Kernel>, subagents: Arc<Subagents>, clock: Arc<dyn Clock>) -> Self {
         let stop = CancellationToken::new();
-        let active_hub = Arc::new(Mutex::new(None));
-        let active_followers: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
         let stop_loop = stop.clone();
-        let hub_slot = active_hub.clone();
+        let subagents_loop = subagents.clone();
         let wake = subagents.wake_handle();
         let handle = tokio::spawn(async move {
+            let mut active_hub: Option<RunningHub> = None;
+            let active_keys: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+            let mut followers = JoinSet::new();
             let mut interval = tokio::time::interval(SWEEP_INTERVAL);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
-                reconcile_hub(&subagents, &hub_slot).await;
-                spawn_missing_followers(&kernel, &subagents, &clock, &active_followers, &stop_loop)
-                    .await;
+                reconcile_hub(&subagents_loop, &mut active_hub).await;
+                spawn_missing_followers(
+                    &kernel,
+                    &subagents_loop,
+                    &clock,
+                    &active_keys,
+                    &mut followers,
+                    &stop_loop,
+                )
+                .await;
                 tokio::select! {
                     biased;
                     () = stop_loop.cancelled() => break,
+                    Some(_) = followers.join_next(), if !followers.is_empty() => {}
                     () = wake.notified() => {}
                     _ = interval.tick() => {}
                 }
             }
-            stop_hub(&hub_slot).await;
+            stop_hub(&subagents_loop, &mut active_hub).await;
+            while followers.join_next().await.is_some() {}
         });
         Self {
             stop,
             handle: Mutex::new(Some(handle)),
-            active_hub,
+            subagents,
         }
     }
 
     /// Bound address of the reverse-bridge HTTP hub when active (useful when configured as `:0`).
     pub fn hub_local_addr(&self) -> Option<SocketAddr> {
-        self.active_hub
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(|h| h.bound_addr)
+        self.subagents.hub_state().0
     }
 
-    /// Stop followers and the bridge hub listener cleanly.
-    pub async fn shutdown(&self) -> Result<(), String> {
+    /// Latest diagnostic reason when `[subagents.hub]` is configured yet inactive.
+    pub fn hub_problem(&self) -> Option<String> {
+        self.subagents.hub_state().1
+    }
+
+    /// Stop all followers and the bridge hub listener cleanly.
+    pub async fn shutdown(&self) -> Result<(), SubagentError> {
         self.stop.cancel();
         let handle = self
             .handle
@@ -88,7 +100,7 @@ impl SubagentSupervisor {
         if let Some(handle) = handle {
             handle
                 .await
-                .map_err(|e| format!("subagent supervisor panicked: {e}"))?;
+                .map_err(|e| SubagentError::Supervisor(e.to_string()))?;
         }
         Ok(())
     }
@@ -100,32 +112,38 @@ impl Drop for SubagentSupervisor {
     }
 }
 
-async fn reconcile_hub(subagents: &Subagents, slot: &Arc<Mutex<Option<RunningHub>>>) {
+async fn reconcile_hub(subagents: &Subagents, active: &mut Option<RunningHub>) {
     let desired = subagents
         .current_settings()
         .ok()
         .filter(|s| s.enabled)
         .and_then(|s| s.hub.clone());
-    let unchanged = {
-        let guard = slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match (&*guard, &desired) {
-            (None, None) => true,
-            (Some(running), Some(want)) => running.settings == *want,
-            _ => false,
-        }
+    let unchanged = match (active.as_ref(), &desired) {
+        (None, None) => true,
+        (Some(running), Some(want)) => running.settings == *want,
+        _ => false,
     };
     if unchanged {
         return;
     }
-    stop_hub(slot).await;
+    stop_hub(subagents, active).await;
     let Some(hub) = desired else { return };
     let Ok(token) = std::env::var(&hub.token_env) else {
-        tracing::warn!(env = %hub.token_env, "subagents.hub token_env is unset; hub listener inactive");
+        let msg = format!(
+            "subagents.hub token_env `{}` is unset; hub listener inactive",
+            hub.token_env
+        );
+        tracing::warn!(%msg);
+        subagents.set_hub_state(None, Some(msg));
         return;
     };
     if token.trim().is_empty() {
+        let msg = format!(
+            "subagents.hub token_env `{}` is empty; hub listener inactive",
+            hub.token_env
+        );
+        tracing::warn!(%msg);
+        subagents.set_hub_state(None, Some(msg));
         return;
     }
     let hub_stop = CancellationToken::new();
@@ -139,27 +157,24 @@ async fn reconcile_hub(subagents: &Subagents, slot: &Arc<Mutex<Option<RunningHub
     {
         Ok((bound_addr, handle)) => {
             tracing::info!(%bound_addr, "Taco subagent reverse-bridge hub listening");
-            *slot
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(RunningHub {
+            subagents.set_hub_state(Some(bound_addr), None);
+            *active = Some(RunningHub {
                 settings: hub,
-                bound_addr,
                 stop: hub_stop,
                 handle,
             });
         }
         Err(err) => {
-            tracing::warn!(listen = %hub.listen, %err, "failed to bind subagents.hub listener");
+            let msg = format!("failed to bind subagents.hub at {}: {err}", hub.listen);
+            tracing::warn!(%msg);
+            subagents.set_hub_state(None, Some(msg));
         }
     }
 }
 
-async fn stop_hub(slot: &Arc<Mutex<Option<RunningHub>>>) {
-    let prev = slot
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take();
-    if let Some(running) = prev {
+async fn stop_hub(subagents: &Subagents, active: &mut Option<RunningHub>) {
+    subagents.set_hub_state(None, None);
+    if let Some(running) = active.take() {
         running.stop.cancel();
         let _ = running.handle.await;
     }
@@ -170,6 +185,7 @@ async fn spawn_missing_followers(
     subagents: &Arc<Subagents>,
     clock: &Arc<dyn Clock>,
     active: &Arc<Mutex<HashSet<String>>>,
+    followers: &mut JoinSet<()>,
     stop: &CancellationToken,
 ) {
     let Ok(pending) = subagents.store().list_pending_follow().await else {
@@ -185,12 +201,14 @@ async fn spawn_missing_followers(
                 continue;
             }
         }
-        let kernel = kernel.clone();
-        let subagents = subagents.clone();
-        let clock = clock.clone();
-        let active = active.clone();
-        let stop = stop.clone();
-        tokio::spawn(async move {
+        let (kernel, subagents, clock, active, stop) = (
+            kernel.clone(),
+            subagents.clone(),
+            clock.clone(),
+            active.clone(),
+            stop.clone(),
+        );
+        followers.spawn(async move {
             follow_one_task(&kernel, &subagents, clock.as_ref(), task, &stop).await;
             active
                 .lock()
@@ -226,13 +244,13 @@ async fn follow_one_task(
             }
             return;
         }
-        match poll_remote_settlement(subagents, &current, REMOTE_WAIT_CHUNK_MS).await {
+        match poll_remote_settlement(subagents, &current, REMOTE_WAIT_CHUNK_MS, stop).await {
             Ok(None) => {
                 defects = 0;
                 backoff = Duration::from_secs(2);
             }
             Ok(Some((status, summary, link))) => {
-                if let Ok(Some(settled)) = subagents
+                if let Ok((Some(settled), true)) = subagents
                     .store()
                     .settle(
                         &current.task_id,
@@ -249,9 +267,12 @@ async fn follow_one_task(
                 return;
             }
             Err((fatal, reason)) => {
+                if stop.is_cancelled() {
+                    return;
+                }
                 defects += 1;
                 if fatal || defects >= MAX_CONSECUTIVE_DEFECTS {
-                    if let Ok(Some(settled)) = subagents
+                    if let Ok((Some(settled), true)) = subagents
                         .store()
                         .settle(
                             &current.task_id,
@@ -277,157 +298,12 @@ async fn follow_one_task(
     }
 }
 
-/// Perform one bounded `t3_thread_wait` + `t3_thread_read` check against a remote T3 Code peer.
-pub(crate) async fn poll_remote_settlement(
-    subagents: &Subagents,
-    task: &SubagentTask,
-    timeout_ms: u64,
-) -> Result<Option<(TaskStatus, String, Option<String>)>, (bool, String)> {
-    let settings = subagents
-        .current_settings()
-        .map_err(|e| (true, e.to_string()))?;
-    let peer = settings.peers.get(&task.peer).ok_or_else(|| {
-        (
-            true,
-            format!("peer `{}` was removed from `[subagents.peers]`", task.peer),
-        )
-    })?;
-    let sender = SenderThread {
-        session_id: task.parent_session_id.to_string(),
-        session_name: task.parent_session_name.clone(),
-    };
-    let wait_res = subagents
-        .mcp()
-        .call_tool(
-            peer,
-            Some(&sender),
-            "t3_thread_wait",
-            json!({
-                "threadId": task.remote_thread_id,
-                "timeoutMs": timeout_ms.clamp(1_000, 45_000),
-                "untilDelegatedWorkSettled": true
-            }),
-        )
-        .await
-        .map_err(classify_mcp_error)?;
-    if !remote_wait_settled(&wait_res) {
-        return Ok(None);
-    }
-    let read_res = subagents
-        .mcp()
-        .call_tool(
-            peer,
-            Some(&sender),
-            "t3_thread_read",
-            json!({
-                "threadId": task.remote_thread_id,
-                "view": "messages",
-                "limit": 8,
-                "maxCharsPerItem": 12000
-            }),
-        )
-        .await
-        .map_err(classify_mcp_error)?;
-    Ok(Some(extract_settlement(&wait_res, &read_res)))
-}
-
-fn classify_mcp_error(err: McpError) -> (bool, String) {
-    match &err {
-        McpError::MissingSecret(_) | McpError::Unauthorized { .. } => (true, err.to_string()),
-        McpError::RemoteTool(msg) if msg.contains("thread_not_found") => (true, err.to_string()),
-        McpError::Transport(_) | McpError::RemoteTool(_) => (false, err.to_string()),
-    }
-}
-
-fn remote_wait_settled(wait_val: &Value) -> bool {
-    if wait_val.get("timedOut").and_then(Value::as_bool) == Some(true) {
-        return false;
-    }
-    if let Some(status) = wait_val
-        .get("status")
-        .or_else(|| wait_val.pointer("/run/status"))
-        .and_then(Value::as_str)
-    {
-        return !matches!(
-            status,
-            "preparing" | "running" | "queued" | "starting" | "waiting_for_children"
-        );
-    }
-    wait_val
-        .get("workState")
-        .and_then(Value::as_str)
-        .is_none_or(|state| !matches!(state, "working" | "waiting_for_children"))
-}
-
-pub(crate) fn extract_settlement(
-    wait_val: &Value,
-    read_val: &Value,
-) -> (TaskStatus, String, Option<String>) {
-    let link = read_val
-        .pointer("/thread/link")
-        .or_else(|| read_val.get("link"))
-        .or_else(|| wait_val.get("link"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let run_status = wait_val
-        .get("status")
-        .or_else(|| wait_val.pointer("/run/status"))
-        .and_then(Value::as_str)
-        .unwrap_or("completed");
-    let status = match run_status {
-        "failed" | "error" => TaskStatus::Failed,
-        "cancelled" | "interrupted" | "stopped" => TaskStatus::Cancelled,
-        _ => TaskStatus::Completed,
-    };
-    let summary = extract_assistant_text(read_val)
-        .or_else(|| {
-            wait_val
-                .get("summary")
-                .or_else(|| wait_val.get("error"))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| format!("Remote thread settled with status `{run_status}`."));
-    (status, summary, link)
-}
-
-fn extract_assistant_text(read_val: &Value) -> Option<String> {
-    let items = read_val
-        .get("items")
-        .or_else(|| read_val.get("messages"))
-        .and_then(Value::as_array)?;
-    for item in items.iter().rev() {
-        let role = item
-            .get("type")
-            .or_else(|| item.get("role"))
-            .or_else(|| item.get("kind"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if (role.contains("assistant") || role == "agent_message")
-            && let Some(text) = item
-                .get("text")
-                .or_else(|| item.get("content"))
-                .and_then(Value::as_str)
-            && !text.trim().is_empty()
-        {
-            return Some(text.trim().to_owned());
-        }
-    }
-    items.last().and_then(|item| {
-        item.get("text")
-            .or_else(|| item.get("content"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| s.trim().to_owned())
-    })
-}
-
 async fn deliver_report(
     kernel: &Kernel,
     subagents: &Subagents,
     clock: &dyn Clock,
     task: &SubagentTask,
-) -> Result<(), String> {
+) -> Result<(), SubagentError> {
     let now = clock.now();
     let link_line = task
         .remote_link
@@ -451,7 +327,7 @@ async fn deliver_report(
         task.status.as_str(),
     );
     let event = Event {
-        id: EventId::subagent_report(task.parent_session_id, &task.task_id, task.run_seq, now),
+        id: EventId::subagent_report(task.parent_session_id, &task.task_id, task.run_seq),
         session: task.parent_session_id,
         source: EventSource::Scheduler,
         body: EventBody::Pulse {
@@ -463,7 +339,7 @@ async fn deliver_report(
     let accepted = kernel
         .accept(std::slice::from_ref(&event), None)
         .await
-        .map_err(|e| format!("deliver subagent report: {e}"))?;
+        .map_err(|e| SubagentError::Supervisor(format!("deliver subagent report: {e}")))?;
     if matches!(
         accepted.first(),
         Some(Accepted::New | Accepted::Duplicate | Accepted::Archived)

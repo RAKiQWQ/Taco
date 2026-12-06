@@ -195,7 +195,8 @@ const RETURN_FREED_MEMORY: std::time::Duration = std::time::Duration::from_secs(
 /// mimalloc returns memory only when the program next calls into it, so a daemon that goes quiet
 /// would keep it. Returning it at every free instead flushes the TLB for pages about to be reused.
 fn return_freed_memory() -> std::io::Result<()> {
-    let force_release = linux_total_memory_mib().is_some_and(|mib| mib <= 1024);
+    let force_release = taco_wasm::is_ultra_low_memory_host()
+        || taco_wasm::effective_memory_mib().is_some_and(|mib| mib <= 1024);
     std::thread::Builder::new()
         .name("taco-allocator".into())
         .stack_size(256 * 1024)
@@ -214,11 +215,8 @@ fn main() -> Result<()> {
 
 /// Bound Tokio worker and blocking pools for 256M-1G hosts instead of keeping 512 8MiB stacks.
 fn build_runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    let mem_mib = linux_total_memory_mib();
-    let ultra_low = mem_mib.is_some_and(|mib| mib <= 512)
-        || std::env::var_os("TACO_LOW_MEMORY")
-            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-    let low_mem = ultra_low || mem_mib.is_some_and(|mib| mib <= 2048);
+    let ultra_low = taco_wasm::is_ultra_low_memory_host();
+    let low_mem = taco_wasm::is_low_memory_host();
     let default_workers = if ultra_low {
         1
     } else {
@@ -246,18 +244,6 @@ fn build_runtime() -> std::io::Result<tokio::runtime::Runtime> {
         builder.thread_stack_size(512 * 1024);
     }
     builder.build()
-}
-
-fn linux_total_memory_mib() -> Option<u64> {
-    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let kib = text
-        .lines()
-        .find_map(|line| line.strip_prefix("MemTotal:"))?
-        .split_whitespace()
-        .next()?
-        .parse::<u64>()
-        .ok()?;
-    Some(kib / 1024)
 }
 
 #[expect(clippy::too_many_lines, reason = "one dispatch arm per CLI command")]

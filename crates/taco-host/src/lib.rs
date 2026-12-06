@@ -11,6 +11,7 @@ pub mod memory;
 pub mod notepad;
 pub mod offload;
 pub mod proactive;
+mod settings_cache;
 pub mod skills;
 mod sqlite;
 pub mod status;
@@ -31,10 +32,12 @@ pub use notepad::{Notepad, NotepadError, notepad_tool_specs, notepad_tools};
 pub use offload::OffloadAccess;
 pub use proactive::{ProactiveError, ProactiveSettings, PulseSupervisor, QuietHours};
 pub use skills::{SkillError, SkillSummary, SkillView, Skills, skill_tool_specs, skill_tools};
+pub use sqlite::{SqliteSnapshotError, snapshot_database, verify_database};
 pub use store::{SqliteStore, StorePaths, blob_path};
 pub use subagents::{
-    BridgeWorkerConfig, DelegationMode, SubagentSettings, SubagentSupervisor, Subagents,
-    run_bridge_worker, subagent_tool_specs, subagent_tools,
+    BridgeWorkerConfig, BridgeWorkerError, DelegationMode, SubagentError, SubagentSettings,
+    SubagentStoreError, SubagentSupervisor, Subagents, run_bridge_worker, subagent_tool_specs,
+    subagent_tools,
 };
 pub use tools::{
     LIFELINE, development_tool_specs, development_tools, native_tools, native_tools_with_offload,

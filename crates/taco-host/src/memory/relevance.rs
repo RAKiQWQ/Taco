@@ -35,7 +35,7 @@ impl Memories {
             });
         }
         let view = self.registry.view();
-        let settings = match self.settings.get(&view) {
+        let settings = match self.current_settings(&view) {
             Ok(settings) => settings,
             Err(error) => {
                 return Ok(Filtered {

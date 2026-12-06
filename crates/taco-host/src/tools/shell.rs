@@ -191,36 +191,57 @@ impl Shell {
         };
         let output = match backend.exec(&command, &ctx.cancel).await {
             Ok(output) => output,
-            Err(OffloadError::Cancelled) => {
-                return Ok(Outcome::Unknown {
-                    failure: failure(
-                        code::CANCELLED,
-                        "remote command was cancelled; it may have partially run",
-                    ),
-                });
-            }
-            Err(OffloadError::Timeout(_)) => {
-                return Ok(Outcome::Unknown {
-                    failure: failure(
-                        code::TIMEOUT,
-                        format!(
-                            "remote command timed out after {} ms; it may have partially run",
-                            arguments.timeout_ms
-                        ),
-                    ),
-                });
-            }
-            Err(other) => return Err(failure(code::TOOL_FAILED, other.to_string())),
+            Err(err) => return map_exec_error(err, arguments.timeout_ms),
         };
-        download_files(
+        if let Err(err) = download_files(
             &backend,
             &remote_cwd,
             local_cwd,
             &arguments.download,
             &ctx.cancel,
         )
-        .await?;
+        .await
+        {
+            return Ok(Outcome::Unknown {
+                failure: failure(
+                    &err.code,
+                    format!(
+                        "remote command finished (exit_code = {:?}), but downloading artifacts failed: {}",
+                        output.exit_code, err.message
+                    ),
+                ),
+            });
+        }
         Ok(remote_outcome(output, checkpoint_id))
+    }
+}
+
+fn map_exec_error(error: OffloadError, timeout_ms: u64) -> Result<Outcome, Failure> {
+    match error {
+        OffloadError::MissingCredential(var) => Err(failure(
+            code::TOOL_FAILED,
+            format!("environment variable {var} is not set"),
+        )),
+        OffloadError::Cancelled => Ok(Outcome::Unknown {
+            failure: failure(
+                code::CANCELLED,
+                "remote command was cancelled; it may have partially run",
+            ),
+        }),
+        OffloadError::Timeout(_) => Ok(Outcome::Unknown {
+            failure: failure(
+                code::TIMEOUT,
+                format!(
+                    "remote command timed out after {timeout_ms} ms; it may have partially run"
+                ),
+            ),
+        }),
+        other => Ok(Outcome::Unknown {
+            failure: failure(
+                code::TOOL_FAILED,
+                format!("remote command transport failed ({other}); side effects are unknown"),
+            ),
+        }),
     }
 }
 

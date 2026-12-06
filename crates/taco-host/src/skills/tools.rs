@@ -1,5 +1,5 @@
 //! Model-facing tools for reading and authoring procedural skills (`skill_view`, `skill_manage`).
-use super::{SkillError, Skills};
+use super::{MAX_DESCRIPTION_CHARS, MAX_SKILL_FILE_BYTES, SkillError, Skills};
 use crate::tools::failure::failure;
 use async_trait::async_trait;
 use schemars::JsonSchema;
@@ -93,9 +93,12 @@ fn view_spec() -> Result<ToolSpec, SchemaError> {
 fn manage_spec() -> Result<ToolSpec, SchemaError> {
     ToolSpec::of::<ManageArguments>(
         SKILL_MANAGE,
-        "Create, update, patch, archive, restore, or list procedural skills under <home>/skills. \
-         Every SKILL.md must start with `---` frontmatter containing `name` and a one-line \
-         `description` (at most 80 characters).",
+        format!(
+            "Create, update, patch, archive, restore, or list procedural skills under <home>/skills \
+             (at most {} KiB per file). Every SKILL.md must start with `---` frontmatter containing \
+             `name` and a one-line `description` (at most {MAX_DESCRIPTION_CHARS} characters).",
+            MAX_SKILL_FILE_BYTES / 1024,
+        ),
         Effect::SideEffect,
     )
 }
@@ -254,6 +257,7 @@ fn map_error(error: SkillError) -> Failure {
         SkillError::InvalidName(_)
         | SkillError::InvalidFile(_)
         | SkillError::InvalidFrontmatter(_)
+        | SkillError::FileTooLarge { .. }
         | SkillError::ForbiddenCharacters
         | SkillError::Patch(_) => code::TOOL_INVALID_ARGUMENTS,
         SkillError::NotFound(_) | SkillError::AlreadyExists(_) | SkillError::Io { .. } => {

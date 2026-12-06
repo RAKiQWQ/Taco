@@ -3,13 +3,19 @@
 //! Only each active skill's short frontmatter summary enters the Round's system context; the Agent
 //! loads full instructions or supporting files on demand with `skill_view` and authors or updates
 //! procedures with `skill_manage`.
+mod fs;
 mod tools;
 
+pub use fs::parse_frontmatter;
 pub use tools::{SKILL_MANAGE, SKILL_VIEW, skill_tool_specs, skill_tools};
 
+use fs::{
+    atomic_write, check_content_safety, collect_supporting_files, io_other, scan_directory,
+    validate_relative_file, validate_skill_name,
+};
 use serde::Serialize;
 use std::{
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -59,6 +65,14 @@ pub enum SkillError {
     /// `SKILL.md` lacks valid YAML frontmatter or breaks length/matching rules.
     #[error("invalid SKILL.md frontmatter: {0}")]
     InvalidFrontmatter(String),
+    /// File exceeds `MAX_SKILL_FILE_BYTES`.
+    #[error("skill file is {bytes} bytes (limit {max})")]
+    FileTooLarge {
+        /// Actual byte length.
+        bytes: usize,
+        /// Maximum allowed byte length.
+        max: usize,
+    },
     /// Content contains invisible bidirectional or zero-width characters that could smuggle instructions.
     #[error("content contains forbidden invisible or bidirectional control characters")]
     ForbiddenCharacters,
@@ -139,8 +153,7 @@ impl Skills {
         let relative = file.unwrap_or(SKILL_FILE);
         validate_relative_file(relative, true)?;
         let skill_dir = self.root.join(name);
-        let name_owned = name.to_owned();
-        let relative_owned = relative.to_owned();
+        let (name_owned, relative_owned) = (name.to_owned(), relative.to_owned());
         tokio::task::spawn_blocking(move || {
             if !skill_dir.is_dir() {
                 return Err(SkillError::NotFound(name_owned));
@@ -178,9 +191,7 @@ impl Skills {
         validate_skill_name(name)?;
         check_content_safety(content)?;
         let summary = parse_frontmatter(name, content)?;
-        let root = self.root.clone();
-        let name_owned = name.to_owned();
-        let body = content.to_owned();
+        let (root, name_owned, body) = (self.root.clone(), name.to_owned(), content.to_owned());
         tokio::task::spawn_blocking(move || {
             let dir = root.join(&name_owned);
             let archived = root.join(ARCHIVED_DIR).join(&name_owned);
@@ -226,7 +237,7 @@ impl Skills {
         self.write_skill(name, &updated, false).await
     }
 
-    /// Write a supporting file (such as `references/guide.md` or `scripts/check.sh`) inside an active skill.
+    /// Write a supporting file inside an active skill directory.
     pub async fn write_supporting_file(
         &self,
         name: &str,
@@ -237,9 +248,7 @@ impl Skills {
         validate_relative_file(file, false)?;
         check_content_safety(content)?;
         let skill_dir = self.root.join(name);
-        let name_owned = name.to_owned();
-        let file_owned = file.to_owned();
-        let body = content.to_owned();
+        let (name_owned, file_owned, body) = (name.to_owned(), file.to_owned(), content.to_owned());
         tokio::task::spawn_blocking(move || {
             if !skill_dir.is_dir() {
                 return Err(SkillError::NotFound(name_owned));
@@ -260,12 +269,10 @@ impl Skills {
     /// Move an active skill to `.archived/<name>` (or back when `archive` is false).
     pub async fn set_archived(&self, name: &str, archive: bool) -> Result<(), SkillError> {
         validate_skill_name(name)?;
-        let root = self.root.clone();
-        let name_owned = name.to_owned();
+        let (root, name_owned) = (self.root.clone(), name.to_owned());
         tokio::task::spawn_blocking(move || {
             let active = root.join(&name_owned);
-            let archived_root = root.join(ARCHIVED_DIR);
-            let archived = archived_root.join(&name_owned);
+            let archived = root.join(ARCHIVED_DIR).join(&name_owned);
             let (from, to) = if archive {
                 (active, archived)
             } else {
@@ -287,212 +294,5 @@ impl Skills {
         })
         .await
         .map_err(|e| io_other(&self.root, e.to_string()))?
-    }
-}
-
-fn validate_skill_name(name: &str) -> Result<(), SkillError> {
-    let valid = !name.is_empty()
-        && name.len() <= 64
-        && !name.starts_with('-')
-        && !name.ends_with('-')
-        && !name.contains("--")
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    if valid {
-        Ok(())
-    } else {
-        Err(SkillError::InvalidName(name.to_owned()))
-    }
-}
-
-fn validate_relative_file(raw: &str, allow_skill_md: bool) -> Result<(), SkillError> {
-    let path = Path::new(raw);
-    let bad = raw.trim().is_empty()
-        || path.is_absolute()
-        || (!allow_skill_md && raw == SKILL_FILE)
-        || path.components().any(|c| match c {
-            Component::Normal(seg) => seg.to_str().is_none_or(|s| s.starts_with('.')),
-            _ => true,
-        });
-    if bad {
-        return Err(SkillError::InvalidFile(raw.to_owned()));
-    }
-    Ok(())
-}
-
-fn check_content_safety(content: &str) -> Result<(), SkillError> {
-    if content.len() > MAX_SKILL_FILE_BYTES {
-        return Err(SkillError::InvalidFrontmatter(format!(
-            "file exceeds {MAX_SKILL_FILE_BYTES} bytes"
-        )));
-    }
-    let smuggled = content.chars().any(|c| {
-        matches!(
-            c,
-            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
-        )
-    });
-    if smuggled {
-        return Err(SkillError::ForbiddenCharacters);
-    }
-    Ok(())
-}
-
-/// Extract `name` and one-line `description` from `---` YAML frontmatter at the start of `SKILL.md`.
-pub fn parse_frontmatter(expected_name: &str, content: &str) -> Result<SkillSummary, SkillError> {
-    let rest = content
-        .strip_prefix("---\n")
-        .or_else(|| content.strip_prefix("---\r\n"))
-        .ok_or_else(|| {
-            SkillError::InvalidFrontmatter("SKILL.md must start with `---` frontmatter".into())
-        })?;
-    let (header, body) = rest
-        .split_once("\n---\n")
-        .or_else(|| rest.split_once("\r\n---\r\n"))
-        .ok_or_else(|| {
-            SkillError::InvalidFrontmatter("closing `---` frontmatter fence not found".into())
-        })?;
-    if body.trim().is_empty() {
-        return Err(SkillError::InvalidFrontmatter(
-            "SKILL.md body after frontmatter must not be empty".into(),
-        ));
-    }
-    let mut name = None;
-    let mut description = None;
-    for line in header.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let Some((key, raw_val)) = trimmed.split_once(':') else {
-            return Err(SkillError::InvalidFrontmatter(format!(
-                "malformed frontmatter line: {trimmed}"
-            )));
-        };
-        let val = raw_val
-            .trim()
-            .trim_matches('"')
-            .trim_matches('\'')
-            .trim()
-            .to_owned();
-        match key.trim() {
-            "name" => name = Some(val),
-            "description" => description = Some(val),
-            _ => {}
-        }
-    }
-    let declared = name.ok_or_else(|| {
-        SkillError::InvalidFrontmatter("frontmatter requires `name: <skill-name>`".into())
-    })?;
-    if declared != expected_name {
-        return Err(SkillError::InvalidFrontmatter(format!(
-            "frontmatter name `{declared}` must match directory `{expected_name}`"
-        )));
-    }
-    let description = description.filter(|d| !d.is_empty()).ok_or_else(|| {
-        SkillError::InvalidFrontmatter("frontmatter requires non-empty `description`".into())
-    })?;
-    if description.chars().count() > MAX_DESCRIPTION_CHARS {
-        return Err(SkillError::InvalidFrontmatter(format!(
-            "description exceeds {MAX_DESCRIPTION_CHARS} characters"
-        )));
-    }
-    Ok(SkillSummary {
-        name: declared,
-        description,
-    })
-}
-
-fn scan_directory(dir: &Path) -> Result<Vec<SkillSummary>, SkillError> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => {
-            return Err(SkillError::Io {
-                path: dir.to_owned(),
-                source,
-            });
-        }
-    };
-    let mut skills = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|source| SkillError::Io {
-            path: dir.to_owned(),
-            source,
-        })?;
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if name.starts_with('.') || !path.is_dir() || validate_skill_name(name).is_err() {
-            continue;
-        }
-        let skill_md = path.join(SKILL_FILE);
-        if let Ok(text) = std::fs::read_to_string(&skill_md)
-            && let Ok(summary) = parse_frontmatter(name, &text)
-        {
-            skills.push(summary);
-        }
-    }
-    skills.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(skills)
-}
-
-fn collect_supporting_files(root: &Path, current: &Path) -> Result<Vec<String>, SkillError> {
-    let mut files = Vec::new();
-    let entries = std::fs::read_dir(current).map_err(|source| SkillError::Io {
-        path: current.to_owned(),
-        source,
-    })?;
-    for entry in entries {
-        let entry = entry.map_err(|source| SkillError::Io {
-            path: current.to_owned(),
-            source,
-        })?;
-        let path = entry.path();
-        if path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with('.'))
-        {
-            continue;
-        }
-        if path.is_dir() {
-            files.extend(collect_supporting_files(root, &path)?);
-        } else if path.is_file()
-            && let Ok(rel) = path.strip_prefix(root)
-            && let Some(rel_str) = rel.to_str()
-        {
-            let normalized = rel_str.replace(std::path::MAIN_SEPARATOR, "/");
-            if normalized != SKILL_FILE {
-                files.push(normalized);
-            }
-        }
-    }
-    files.sort();
-    Ok(files)
-}
-
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), SkillError> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let temp = parent.join(format!(".tmp-{}", ulid::Ulid::generate()));
-    std::fs::write(&temp, bytes).map_err(|source| SkillError::Io {
-        path: temp.clone(),
-        source,
-    })?;
-    std::fs::rename(&temp, path).map_err(|source| {
-        let _ = std::fs::remove_file(&temp);
-        SkillError::Io {
-            path: path.to_owned(),
-            source,
-        }
-    })
-}
-
-fn io_other(path: &Path, message: String) -> SkillError {
-    SkillError::Io {
-        path: path.to_owned(),
-        source: std::io::Error::other(message),
     }
 }

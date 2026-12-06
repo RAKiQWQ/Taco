@@ -228,10 +228,10 @@ impl Notepad {
             let mut rows_out = Vec::new();
             let sql = if filter.is_some() {
                 "SELECT topic, key, value, updated_at FROM notepad_entries
-                 WHERE topic = ?1 AND topic NOT LIKE '__sys%' ORDER BY key"
+                 WHERE topic = ?1 ORDER BY key"
             } else {
                 "SELECT topic, key, value, updated_at FROM notepad_entries
-                 WHERE topic NOT LIKE '__sys%' ORDER BY topic, key"
+                 ORDER BY topic, key"
             };
             let mut stmt = conn.prepare(sql)?;
             let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<NotepadSummary> {
@@ -336,7 +336,7 @@ struct Arguments {
     topic: Option<String>,
     /// Entry key within `topic` (required for `get`, `set` and `delete`).
     key: Option<String>,
-    /// Text to store when `action` is `set` (at most 16 KiB).
+    #[schemars(description = format!("Text to store when `action` is `set` (at most {} KiB).", MAX_VALUE_BYTES / 1024))]
     value: Option<String>,
 }
 
@@ -356,9 +356,13 @@ pub fn notepad_tools(notepad: Arc<Notepad>) -> Result<Vec<Arc<dyn Tool>>, Schema
 fn spec() -> Result<ToolSpec, SchemaError> {
     ToolSpec::of::<Arguments>(
         NOTEPAD_TOOL,
-        "Read or update durable key-value notes across runs, schedules and background pulses \
-         (16 KiB per key, 64 KiB per topic; default topic is `pulse`). Use this for watermarks, \
-         cursors, checklists and watch state.",
+        format!(
+            "Read or update durable key-value notes across runs, schedules and background pulses \
+             ({} KiB per key, {} KiB per topic; default topic is `{DEFAULT_TOPIC}`). Use this for \
+             watermarks, cursors, checklists and watch state.",
+            MAX_VALUE_BYTES / 1024,
+            MAX_TOPIC_BYTES / 1024,
+        ),
         Effect::SideEffect,
     )
 }
