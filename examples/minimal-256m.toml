@@ -1,0 +1,51 @@
+# Minimal 256 MiB RAM configuration ("Do Everything with Nothing").
+# Requires ONLY a single chat completion API key — no external embedding service
+# or local Rust toolchain needed. Memory runs in zero-index SQLite lexical mode,
+# while heavy coding and builds delegate to remote T3 Code peers or Sprites.
+
+[owner]
+timezone = "Asia/Shanghai"
+
+[endpoint.chat]
+plugin = "openai-compatible"
+base_url = "https://api.openai.com/v1"
+model = "gpt-4o"
+api_key_env = "TACO_API_KEY"
+window_tokens = 128000
+max_output_tokens = 16384
+
+[profile.default]
+reply = ["chat"]
+compaction = ["chat"]
+
+[run]
+max_rounds = 24
+max_depth = 2
+
+# Proactive multi-agent & cross-machine T3 Code orchestration (`[subagents]`)
+[subagents]
+mode = "proactive"
+max_concurrent = 6
+
+# Optional: accept outbound `taco bridge` connections from NAT / localhost-only T3 Code machines
+[subagents.hub]
+listen = "[::]:8080"
+token_env = "TACO_BRIDGE_TOKEN"
+
+[subagents.peers.workstation]
+kind = "t3-bridge"
+
+# Or connect directly to a home/office T3 Code machine over global IPv6:
+# [subagents.peers.home-pc]
+# kind = "t3-mcp"
+# url = "http://[240e:1234::1]:3773"
+# token_env = "T3_HOME_TOKEN"
+
+# Idle-gated autonomous background check & self-curation pulses
+[proactive]
+enabled = true
+session = "main"
+pulse_interval_minutes = 30
+min_idle_minutes = 10
+curate_interval_hours = 12
+quiet_hours = "23:00-08:00"

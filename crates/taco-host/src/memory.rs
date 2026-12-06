@@ -14,7 +14,7 @@ use authority::Authority;
 pub use context::MemoryContextSource;
 use index::MemoryIndex;
 pub use settings::TABLE_OWNER;
-use settings::{EmbeddingEndpoint, SettingsCache};
+use settings::{EmbeddingEndpoint, SettingsCache, lexical_rank};
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 use taco_core::*;
 use taco_kernel::{Clock, Export, Registry, RegistryError, Verdict, View};
@@ -211,13 +211,12 @@ impl Memories {
         // The index nominates IDs; only the authority supplies returned content.
         let memories = self.authority.get(hits).await?;
         let recalled_ids: HashSet<_> = memories.iter().map(|m| m.id).collect();
-        let ids = synced
+        let candidate_ids: Vec<MemoryId> = synced
             .unindexed
             .into_iter()
             .filter(|id| !recalled_ids.contains(id))
-            .take(limit)
             .collect();
-        let unindexed = self.authority.get(ids).await?;
+        let unindexed = lexical_rank(self.authority.get(candidate_ids).await?, query, limit);
         check_cancel(cancel)?;
         Ok(Recall {
             memories,
@@ -248,7 +247,33 @@ impl Memories {
                 ));
             }
         };
-        let endpoint = &settings.embedding;
+        let Some(endpoint) = &settings.embedding else {
+            let active = self.authority.revisions().await?;
+            let (index_guard, ()) = index_work(index_guard, move |slot| {
+                **slot = None;
+                Ok(())
+            })
+            .await?;
+            return Ok((
+                index_guard,
+                Synced {
+                    query_vector: None,
+                    unindexed: active.into_iter().map(|r| r.id).collect(),
+                    failure: None,
+                },
+            ));
+        };
+        if query.is_none() && index_guard.is_none() && self.authority.revisions().await?.is_empty()
+        {
+            return Ok((
+                index_guard,
+                Synced {
+                    query_vector: None,
+                    unindexed: Vec::new(),
+                    failure: None,
+                },
+            ));
+        }
         let rows = if index_guard
             .as_ref()
             .is_none_or(|index| index.identity != endpoint.identity())

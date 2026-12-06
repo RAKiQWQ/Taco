@@ -306,6 +306,10 @@ fn producer(
                 "The next message is an idle maintenance pulse to curate durable memories and skills."
                     .into()
             }
+            PulseKind::Subagent => {
+                "The next message is an asynchronous completion report from a remote subagent task you dispatched. Verify what matters before relying on it; cite its thread link verbatim when reporting to the owner."
+                    .into()
+            }
         }),
         // The agent cannot see what the owner left, only that the world may not match the history.
         EventBody::Backtrack(None) => Some(STARTED_OVER.into()),

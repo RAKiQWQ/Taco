@@ -28,30 +28,39 @@ impl EmbeddingEndpoint {
 
 /// Memory's choices of named model endpoints.
 pub(super) struct MemorySettings {
-    pub embedding: EmbeddingEndpoint,
+    /// Optional vector embedding endpoint; absent when running in zero-embedding lexical mode.
+    pub embedding: Option<EmbeddingEndpoint>,
     pub relevance: Option<Endpoint>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 struct RawSettings {
-    embedding: String,
+    embedding: Option<String>,
     relevance: Option<String>,
 }
 
 impl MemorySettings {
     fn from_document(document: &Value, kernel: &KernelSettings) -> Result<Self, SettingsError> {
+        if document.get("memory").is_none_or(Value::is_null) {
+            return Ok(Self {
+                embedding: None,
+                relevance: None,
+            });
+        }
         let raw: RawSettings = parse_table(document, "memory")?;
-        let embed = kernel.endpoint(&raw.embedding, "memory")?;
-        let dimensions = embed.dimensions.ok_or_else(|| {
-            SettingsError::new(
-                "memory",
-                format!("endpoint {} needs dimensions", raw.embedding),
-            )
-        })?;
-        let embedding = EmbeddingEndpoint {
-            endpoint: embed.endpoint.clone(),
-            dimensions,
+        let embedding = match raw.embedding {
+            Some(name) => {
+                let embed = kernel.endpoint(&name, "memory")?;
+                let dimensions = embed.dimensions.ok_or_else(|| {
+                    SettingsError::new("memory", format!("endpoint {name} needs dimensions"))
+                })?;
+                Some(EmbeddingEndpoint {
+                    endpoint: embed.endpoint.clone(),
+                    dimensions,
+                })
+            }
+            None => None,
         };
         let relevance = raw
             .relevance
@@ -68,16 +77,18 @@ impl MemorySettings {
     }
 
     fn uses(&self) -> Vec<Use> {
-        let embed = &self.embedding;
-        let mut uses = vec![Use {
-            user: "memory.embedding".into(),
-            target: UseTarget::Endpoint {
-                endpoint: embed.endpoint.clone(),
-                need: Need::Embedding {
-                    dimensions: embed.dimensions,
+        let mut uses = Vec::new();
+        if let Some(embed) = &self.embedding {
+            uses.push(Use {
+                user: "memory.embedding".into(),
+                target: UseTarget::Endpoint {
+                    endpoint: embed.endpoint.clone(),
+                    need: Need::Embedding {
+                        dimensions: embed.dimensions,
+                    },
                 },
-            },
-        }];
+            });
+        }
         if let Some(endpoint) = &self.relevance {
             uses.push(Use {
                 user: "memory.relevance".into(),
@@ -126,4 +137,26 @@ impl SettingsCache {
         });
         settings
     }
+}
+
+/// Rank candidate SQLite memories by keyword overlap and recency when no vector index is used.
+pub(super) fn lexical_rank(
+    mut rows: Vec<taco_core::Memory>,
+    query: &str,
+    limit: usize,
+) -> Vec<taco_core::Memory> {
+    let tokens: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    rows.sort_by(|a, b| {
+        let al = a.text.to_lowercase();
+        let bl = b.text.to_lowercase();
+        let sa = tokens.iter().filter(|t| al.contains(t.as_str())).count();
+        let sb = tokens.iter().filter(|t| bl.contains(t.as_str())).count();
+        sb.cmp(&sa).then_with(|| b.id.cmp(&a.id))
+    });
+    rows.truncate(limit);
+    rows
 }

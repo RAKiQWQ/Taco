@@ -11,6 +11,8 @@ use taco_sdk::types::Role;
 const OWNER_FILE: &str = "AGENTS.md";
 /// The kernel's tool that delegates to a child Session.
 const SESSION_SEND: &str = "session_send";
+/// The host's tool that dispatches work to a remote T3 Code peer.
+const SUBAGENT_SPAWN: &str = "subagent_spawn";
 
 pub(super) fn system(
     input: &ComposeInput,
@@ -102,6 +104,18 @@ fn append_delegation(text: &mut String, input: &ComposeInput) {
     if can_delegate(input) {
         text.push_str("\n\n");
         text.push_str(include_str!("prompts/delegation.md").trim());
+    }
+    if input.safe_mode.is_none()
+        && input
+            .capabilities
+            .iter()
+            .any(|capability| capability.spec.name == SUBAGENT_SPAWN)
+    {
+        text.push_str(
+            "\n\nRemote T3 Code Subagents\n\
+             - Use `subagent_peers` to inspect remote T3 Code machines and workspaces, `subagent_spawn` to dispatch parallel coding/review/test work (prefer `isolation = \"worktree\"` when multiple tasks edit the same repo), `subagent_send` for follow-ups or mid-turn steering, and `subagent_wait` or asynchronous `<subagent_notification>` wake-ups to collect results.\n\
+             - Verify subagent claims before relying on them, and always cite remote T3 threads verbatim by their `link` (`t3-thread://...`).",
+        );
     }
     // The safe-mode prompt keeps to recovery.
     if let (None, Some(parent)) = (&input.safe_mode, &input.session.parent) {

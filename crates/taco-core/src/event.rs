@@ -142,6 +142,8 @@ pub enum PulseKind {
     Check,
     /// Consolidate durable memories, procedural skills and stale notes during idle time.
     Curate,
+    /// Deliver an asynchronous completion or failure report from a dispatched remote subagent.
+    Subagent,
 }
 
 /// What a command acts on, which decides when it takes effect.

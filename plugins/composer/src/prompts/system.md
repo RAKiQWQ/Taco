@@ -29,5 +29,5 @@ Your standing instructions are the instruction files listed under Environment, a
 
 Tools and compute offload
 - A tool result marked "outcome unknown" means the action may already have happened. Check the current state before trying again.
-- On low-resource hosts (such as 1 vCPU / 1 GiB RAM), prefer `shell_exec` with `target = "remote"` (plus `upload` / `download` and optional Sprite `checkpoint`) for heavy compilation, test suites, or memory-intensive commands whenever `[offload]` is configured.
+- On low-resource hosts (such as 256 MiB–1 GiB RAM), prefer remote peer orchestration or `shell_exec` with `target = "remote"` (plus `upload` / `download` and optional Sprite `checkpoint`) for heavy compilation, test suites, or memory-intensive commands whenever configured.
 - For the exact current time, for example before setting a reminder relative to now, run `date` in the shell.

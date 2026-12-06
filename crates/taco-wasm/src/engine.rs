@@ -66,22 +66,43 @@ impl Drop for Ticking<'_> {
 
 impl WasmEngine {
     pub fn new() -> Result<Self, WasmError> {
-        let cache =
-            wasmtime::Cache::new(wasmtime::CacheConfig::new()).map_err(WasmError::Engine)?;
         let low_resource = low_resource_host();
+        let ultra_low = ultra_low_memory_host();
+        let mut cache_cfg = wasmtime::CacheConfig::new();
+        if let Some(cache_dir) = wasm_cache_directory()
+            && std::fs::create_dir_all(&cache_dir).is_ok()
+        {
+            cache_cfg.with_directory(cache_dir);
+        }
+        let cache = wasmtime::Cache::new(cache_cfg).map_err(WasmError::Engine)?;
         let mut config = wasmtime::Config::new();
         config
             .cache(Some(cache))
             .wasm_component_model_async(true)
             .epoch_interruption(true)
             // Dynamic linear memory avoids reserving 4 GiB of virtual space per plugin Store on
-            // 1c1g machines while StoreLimits still caps growth at WASM_MEMORY_LIMIT.
+            // 256M-1G machines while StoreLimits still caps growth at WASM_MEMORY_LIMIT.
             .memory_reservation(0)
-            .memory_reservation_for_growth(16 * 1024 * 1024)
+            .memory_reservation_for_growth(if low_resource {
+                2 * 1024 * 1024
+            } else {
+                16 * 1024 * 1024
+            })
             .memory_guard_size(64 * 1024)
             .memory_init_cow(true)
             .table_lazy_init(true)
             .parallel_compilation(!low_resource);
+        if low_resource {
+            config
+                .cranelift_opt_level(wasmtime::OptLevel::SpeedAndSize)
+                .max_wasm_stack(256 * 1024)
+                .async_stack_size(512 * 1024);
+        }
+        if ultra_low {
+            config
+                .debug_info(false)
+                .wasm_backtrace_details(wasmtime::WasmBacktraceDetails::Disable);
+        }
         let engine = wasmtime::Engine::new(&config).map_err(WasmError::Engine)?;
         let clock = Arc::new(Clock::default());
         let ticker = {
@@ -111,7 +132,7 @@ impl WasmEngine {
 }
 
 /// Whether Cranelift should compile single-threaded to avoid memory spikes on constrained hosts.
-fn low_resource_host() -> bool {
+pub(crate) fn low_resource_host() -> bool {
     if std::env::var_os("TACO_LOW_MEMORY")
         .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
     {
@@ -121,6 +142,26 @@ fn low_resource_host() -> bool {
         return true;
     }
     linux_total_memory_mib().is_some_and(|mib| mib <= 2048)
+}
+
+/// Hosts at or below 1 GiB physical RAM (such as 256M-512M microVMs) strip Wasm symbol tables.
+fn ultra_low_memory_host() -> bool {
+    if std::env::var_os("TACO_LOW_MEMORY")
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+    {
+        return true;
+    }
+    linux_total_memory_mib().is_some_and(|mib| mib <= 1024)
+}
+
+fn wasm_cache_directory() -> Option<std::path::PathBuf> {
+    if let Some(explicit) = std::env::var_os("TACO_WASM_CACHE_DIR") {
+        return Some(std::path::PathBuf::from(explicit));
+    }
+    std::env::var_os("TACO_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".taco")))
+        .map(|home| home.join(".data").join("wasm-cache"))
 }
 
 /// Total physical memory reported by `/proc/meminfo` on Linux, in MiB.

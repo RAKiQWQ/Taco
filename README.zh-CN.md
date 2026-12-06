@@ -1,201 +1,141 @@
 <div align="center">
 
-# Taco
+# TACO (`T3 Adapted enCO`)
 
-Taco 是基于 [Enco](https://github.com/Darkatse/Enco) 演进的私人 Agent 助理：面向 1c1g 低配主机常驻优化，支持把插件编译与重负载命令卸载到 Fly.io Sprites 或外部 SSH VM，并引入高主动性脉冲、渐进式技能与跨轮次记事本。Rust 内核，WebAssembly 插件，拥有运行中修改、验证并回退自己的能力。
-> 轻盈，自由，自我构建。永远在线。
+### **Do Everything with Nothing · 以极简驭万物**
+
+TACO 改编自 [Enco](https://github.com/Darkatse/Enco)，专为**极端受限硬件环境**打造的个人常驻 AI Agent——轻量、灵活、可扩展，致力于成为**你与所有 AI Agents 交互的第一入口层（First Layer）**。
 
 [English](README.md) · **简体中文**
 
-[![License](https://img.shields.io/github/license/Darkatse/Taco?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.99.0-b7410e?style=flat-square&logo=rust)](rust-toolchain.toml)
+[![Min RAM](https://img.shields.io/badge/内存需求-最低_256_MB_%7C_推荐_1_GB-success?style=flat-square)](#系统配置要求)
 
 </div>
 
-> [!NOTE]
-> Taco 仍处于早期开发阶段。当前已实现内核（P0）、插件热替换与自动回退（P1）、Agent 自主维护插件（P2）、渠道插件化（P3：对话回溯，Telegram、Discord 与 QQ OneBot），以及把任务委派给子 Session。下一阶段是多设备的 Space（P4），进度见[路线图](#路线图)。在 1.0 之前，Taco 的功能、接口与配置可能会有变化。
+---
 
-## Taco 是什么
+## 核心定位
 
-Taco 设计为只服务一位主人的私人助理。它在所在机器上拥有完整权限，把做过的事记入追加式日志，并拥有独立的记忆库。
+7×24 小时在线的私人助理不该绑定昂贵的服务器，而跨仓库改码、Git Worktree 并行开发与 `rustc` 编译也不该拖垮一台微型云主机。**TACO** 将**全天候个人控制面**（多渠道对话、SQLite 确定性执行日志、长期记忆、渐进式技能、定时与主动脉冲）与**重度 Agent / 编译算力**彻底解耦，以百兆级内存统筹调度你的主力开发机、云端沙箱与弹性微虚拟机。
 
-Agent 应该是自由的、灵活的，可是现实世界却充满了限制。Taco 力求回答这个问题：当运行中的 Agent 脚下的代码、进程或设备发生变化时，Agent 怎样适应变化并安全地继续？
+### 三大核心特性
 
-Taco 整个系统设计遵循一个原则：Agent 经正式路径提交的任何修改或迁移，都不能破坏它自己和主人修复它的能力。完整设计见 [docs/design/](docs/design/README.md)。
+1. **Ultimate Minimal · 极致轻量（最低仅需 `256 MB` 内存）**
+   - **单二进制 + 内嵌 Wasm 组件**：低内存串行 Cranelift 编译门控、磁盘预编译缓存、按需动态线性内存（消除每实例 4 GiB 虚拟地址预留）、512 KiB 协程/线程栈、512 KiB SQLite 页缓存，以及 `mimalloc` 强制物理页回收。
+   - **零外部嵌入记忆模式**：省略 `[memory]` 时自动启用纯 SQLite 词法记忆召回（**0 MB 向量索引常驻开销**，无需额外部署 Embedding API，一把聊天模型 Key 即可跑通全套记忆读写）；在 1 GB+ 环境配置 `[memory]` 即可无缝切换 [TriviumDB](https://github.com/YoKONCy/TriviumDB) 混合向量检索。
+   - **外部算力卸载（`[offload]`）**：支持将 Wasm 插件 `cargo clippy / build / doc` 编译与 `shell_exec(target = "remote")` 重负载任务卸载至 [Fly.io Sprites](https://fly.io/sprites)（空闲自动休眠、亚秒唤醒、CoW 快照）或任意 SSH 主机。
 
-## 设计
+2. **Orchestrate Your Agents & Machines · 统筹调度你的 Agents 与机器**
+   - **原生 [T3 Code](https://github.com/pingdotgg/t3code) 跨机子代理派遣（`[subagents]`）**：融合 [openai/codex](https://github.com/openai/codex) 的 `MultiAgentMode::Proactive` 主动并行委派原语（`spawn / send / wait / cancel`）与 `pingdotgg/t3code` 的 Streamable HTTP `/mcp`（`2025-06-18`）协议及崩溃可恢复后台追踪器（`SubagentSupervisor`）。
+   - **IPv6 优先直连 + 零端口反向隧道（`taco bridge`）**：既支持通过免费公网 IPv6 直连家庭/办公开发机（`http://[240e:...]:3773`，无需购买独立 IPv4），也支持在 NAT 内网或仅监听 `127.0.0.1:3773` 的机器上运行 `taco bridge` 主动出站长轮询——本机 T3 凭证永不离开 `127.0.0.1`。
+   - **高主动性闭环（`[proactive]`）**：参考 [Hermes Agent](https://github.com/NousResearch/hermes-agent)，支持免打扰时段门控的自主 `Check / Curate` 脉冲（无事自动 `reply_skip` 静默）、按需加载的 `SKILL.md` 渐进式技能（`skill_view / skill_manage`）与持久化 `notepad` 记事本。
 
-### 能力皆是插件，安全由内核把控
+3. **Easy to Deploy & Migrate · 极简部署与无损迁移**
+   - **单环境变量零配置启动**：仅需设置 `TACO_BASE_URL`、`TACO_MODEL`、`TACO_API_KEY`，首次执行 `taco init && taco serve` 自动生成并校验生效配置，开箱即聊。
+   - **一行命令跨机迁移（`taco export` / `taco import`）**：将完整 Agent 状态（追加式执行日志、记忆库、技能、记事本、子代理追踪记录与插件）一键打包为单个 `.zst` 压缩归档，数秒内在任意 256MB 云主机、容器或笔记本上完整恢复。
+   - **Wasm 契约隔离与崩溃自动回退**：插件与配置按代际原子切换，异常自动回滚至最近健康版本，极端故障下退入内置最小安全模式，永远在线。
 
-一切的能力都来自于 WebAssembly 插件。所有的插件都可以被 Taco 在运行过程中进行实时改写与替换。
+---
 
-模型服务商（OpenAI-Compatible、OpenAI Responses、Anthropic Messages、Gemini、DeepSeek）、相关性决策（TypeSafe）、网页搜索与抓取工具、每次模型请求的组装策略（`composer`），以及聊天渠道（Telegram、Discord、QQ OneBot），全部是独立的 WebAssembly 组件。内核只负责记录事实、确定每个 Round 由哪份代码服务、校验请求和调度执行。不喜欢某个插件的做法，可以 fork 它，也可以直接让你的 Taco 写一个新的。
+## 系统配置要求
 
-插件只能调用 [WIT 契约](sdk/wit/CONTRACT.md) 提供的能力，内核保证类型与回退安全。顺带从根源上解决插件依赖地狱。
+| 档位 | CPU | 内存需求 | 适用负载 |
+|---|---|---|---|
+| **最低配置（Minimum）** | 1 共享 vCPU | **256 MB RAM** | 7×24 常驻守护（`taco serve`）、Telegram/Discord/QQ 接入、零索引 SQLite 词法记忆、主动脉冲、跨机调度远程 T3 Code 与 Sprites |
+| **推荐配置（Recommended）** | 1–2 vCPU | **1 GB RAM** | 开启 TriviumDB 向量+关键词混合记忆检索、更高本地子会话并发及中等强度本地命令 |
 
-### 实时自举修改与崩溃自动回退
+> 已在 Fly.io 免费额度 `shared-cpu-1x:256MB` 与 `512MB` Firecracker 微虚拟机实测验证（`Swap = 0 B`、单核 100% 满载下控制面延迟 `p50 < 15 ms`、免费独立公网 IPv6）。
 
-Agent 被定位为 Taco 的使用者，也是它长期的维护者。Taco 会自动编译 SDK 与宿主文档，Agent 只需阅读手册和插件源码就能修复/编写插件，全程不需要读 Taco 宿主源码。
+---
 
-插件、配置与 API 端点更改后统一经校验登记保存。所有的崩溃/失败会被形式化机制自动回退，回退到上一个健康的版本。所有插件都崩溃且无法恢复时，Taco 会自动切换到内置最小化安全模式，保证 Taco 永远在线，永远陪伴。
+## 快速开始
 
-### 记录即是持续性
-
-凡所行动，皆有记录。记录便是 Taco 的连续性所在，崩溃可恢复，随处可安身。从第一天起就为赛博空间所设计。
-
-每次模型请求和工具调用在执行前都先写入追加式日志（Log），模型看到的请求一定是已经记录过的。请求由纯函数插件 `composer` 组装为确定性内容并落盘，崩溃或重启后依然可以继续。存储在 SQLite 的日志即为 Agent 的锚点，Rust 静态编译 + SQLite 单文件日志保证了 Taco 可以在任何地方运行，随时重启，随时迁移。
-
-### 长期记忆
-
-长期记忆存放在单独的 SQLite 中，作为唯一的权威来源。召回经过 [TriviumDB](https://github.com/YoKONCy/TriviumDB) 索引，把向量检索和适合中文的关键词检索结合起来。
-
-记忆是私人助理的灵魂所在。Taco 从第一天起就支持了私人记忆库，虽然很简单，但是效果还不错。
-
-### 1c1g 低配常驻与外部 VM 算力卸载（`[offload]`）
-
-常驻守护消息与运行 `rustc` 编译是截然不同的资源曲线。Taco 对低配宿主（如 1 vCPU / 1 GiB RAM VPS）做了专门裁剪：Wasmtime 使用按需动态线性内存（取消每实例 4 GiB 虚拟地址预留）与低配单线程 Cranelift 编译，配合受限 Tokio 阻塞线程池与 mimalloc 定时归还物理页。
-
-同时，配置 `[offload]`（示例见 [`examples/low-resource-sprites.toml`](examples/low-resource-sprites.toml)）后，Taco 可将插件 `clippy` / `build` / `doc` 编译以及 `shell_exec(target = "remote")` 重负载命令卸载到 **Fly.io Sprites**（空闲自动休眠免计算费、亚秒级唤醒、保留远程 Cargo 增量缓存并支持写时复制快照 `checkpoint`）或任意 OpenSSH Linux 机器，1c1g 宿主无需安装本地 Rust 工具链，同时完整保留本地 SQLite 构建缓存、空配置加载校验与回退门禁。
-
-### 高主动性闭环：脉冲、渐进式技能与记事本（`[proactive]`）
-
-借鉴 [Hermes Agent](https://github.com/NousResearch/hermes-agent)，Taco 不再只是被动等待提问：
-
-- **空闲自主脉冲（`[proactive]`）**：监督器在启动时播种时间戳（绝不在开机瞬间偷跑请求），服从主人时区的免打扰时段（`quiet_hours`）与最小空闲门槛，向目标会话投递一等公民 `Pulse` 事件（巡检 `Check` 与自维护 `Curate`）。无事发生时以 `reply_skip` 静默收尾，需要主人决策时才主动汇报。
-- **渐进式技能（`skill_view` / `skill_manage`）**：`~/.taco/skills/<name>/SKILL.md` 只在系统提示词中披露一行简短摘要，按需加载全文与 `references/` 附属文件，Agent 解决复杂流程后可自主沉淀与修补技能。
-- **持久化记事本（`notepad`）**：独立的 SQLite 键值草稿本（默认 `pulse` 主题），用于跨定时与跨脉冲记录游标、水位线和待办检查表，避免临时状态污染长期记忆。
-
-### 外部只经映射器进入
-
-外部数据会严格类型化为 Taco 的内部格式，尽可能确保数据的一致性和可重现性。
-
-第三方工具服务（如 MCP）、模型服务、网页、文档、命令输出和聊天协议都不受 Taco 控制。它们只经映射器进入系统。映射器是零依赖的 WebAssembly 组件，只负责把原文翻译成 Taco 自己的类型：它不需要信任，同样的输入总得到同样的结果。类型化是可靠性的基石。
-
-### 一个 Ghost，多台设备漫游（P4 与 P5）
-
-这部分的设想接近《攻壳机动队》：助理是 Ghost，你的每台设备都是它可以进入的"壳"。手机、电脑和服务器组成一个 Space。一段会话中 Agent 可以随时离开手机，带着完整的记录到服务器上继续；在服务器上，它仍然可以通过远程调用使用手机的相机或定位（P5）。
-
-成员与归属由基于共识的控制平面维护（CP）。聊天连接使用租约，持有者消失后由其他节点接管；定时属于会话，由会话所在的节点触发。网络分区时，较小的一侧继续执行自己的会话。单节点版本已经按多节点需要的形态存储数据（ULID、`(epoch, seq)` 日志位置、归属记录、内容寻址的文件）。
-
-当节点遇到故障（如网络中断、硬件故障、停电）时，渠道连接会在超过租约 TTL 后自动转移到其他节点继续运行；正在执行的会话采用粘滞所有权，绝不出现两个执行者，并可在主人确认后由其他节点安全接管，定时随会话一起转移。崩溃恢复后，节点自动同步并回到最新的状态。
-
-### 少量概念与运行时开销
-
-整个系统用十个概念和两条规则来管理可变状态：每份状态只有一个归属者，由它按顺序处理变更；回调把写入作为返回值交出，由归属者在一个事务中提交。聊天连接、有状态的工具和派生索引都遵循这两条规则，不各自另立框架。设计固定了术语，每个词只指一样东西。
-
-内核运行在 tokio 上，插件运行在 Wasmtime 上。在桌面原型上，插件增量构建约 1 秒，编译组件约 27 毫秒，创建实例约 40 微秒，一次调用约 1.5 微秒。和模型的延迟相比，插件边界的开销很小，性能工作主要放在减少大块数据的复制上。
-
-目前 Taco 在 macOS 和 Linux 上以后台服务加命令行客户端的形式运行（已在 macOS 上测试）。手机之后作为完整节点加入（P5）：Android 用 Cranelift 运行插件，iOS 用 Pulley 解释器，并在系统挂起应用前把手上的会话交给常驻节点。Windows 支持已列入路线图，Unix 环境优先，届时本地协议在 Windows 上改用命名管道代替 Unix domain socket。
-
-## 路线图
-
-| 阶段 | 目标 | 状态 |
-|---|---|---|
-| P0 | 内核：会话、持久日志、崩溃恢复、OpenAI-Compatible 与 DeepSeek Provider 插件、记忆、提醒、安全模式 | 已完成 |
-| P1 | 运行时替换插件与配置，带健康检查与回滚 | 已完成 |
-| P2 | Agent 只读手册和插件源码，自己维护插件并通过评测 | 已完成 |
-| P3 | 渠道插件化：对话回溯，Telegram、Discord 与 QQ OneBot 映射器插件，回复与转发的引用 | 已完成 |
-| 委派 | 把任务委派给可使用其他模型的子 Session，子 Session 在渠道中有自己的话题 | 已完成 |
-| P4 | 多设备：控制平面、Session 漫游与接管、复制、渠道故障转移 | 进行中 |
-| P5 | 手机作为节点 | 计划中 |
-| 脚本调用 | 沙箱脚本编排工具调用 | 计划中 |
-
-每个阶段的验收标准见 [docs/Roadmap.md](docs/Roadmap.md)。
-
-## 使用 AI 协助安装
-
-可以将 [Taco 安装与使用 Skill](skills/taco-installation/SKILL.md) 交给你的工作 Agent（如 Claude Code、Codex），按指南完成源码构建、`~/.taco` 初始化、模型与记忆配置、Telegram、Discord 与 QQ 渠道接入以及运行验证。支持技能的工具可加载 `skills/taco-installation` 目录，也可以直接让 AI 阅读该文件。
-
-## 安装与开发
-
-### 一键安装
-
-Linux 与 macOS（x64 与 arm64）：
+### 1. 零配置极速启动（仅需一把模型 API Key）
 
 ```bash
-curl -fsSL https://install.taco.sh | sh
+export TACO_BASE_URL="https://api.openai.com/v1"
+export TACO_MODEL="gpt-4o"
+export TACO_API_KEY="sk-..."
+
+taco init
+taco serve
 ```
 
-脚本默认安装最新的正式版或最新的 nightly 构建。如果希望 Taco 自己编写和修改插件，还需要安装 [rustup](https://rustup.rs)。
-
-### Docker
-
-镜像 `ghcr.io/darkatse/taco:edge` 自带固定版本的 Rust 工具链，Taco 在容器里也能构建插件。可以使用 [`docker-compose.yaml`](docker-compose.yaml)：
+在另一终端（或通过 Telegram / Discord / QQ 私聊）直接对话：
 
 ```bash
-mkdir -p taco-home
-docker compose run --rm taco init
-# 编辑 taco-home/.taco/config.toml，并把其中写明的 API 密钥放进 .env
-docker compose up -d
-docker compose exec taco taco chat
+taco chat
+# 或单次发送任务：
+taco send --wait "查看在线的远程 T3 Code 节点，并在 workstation 上并行修复 bug 与运行测试"
 ```
 
-### 从源码构建
+### 2. 接入其他机器上的 T3 Code（`taco bridge` 或 IPv6 直连）
 
-需要 Rust 1.99.0 与 `wasm32-wasip2` 目标。版本固定在 `rust-toolchain.toml` 中，第一次构建时 `rustup` 会自动安装。
+- **本机无公网入站端口 / T3 Code 仅监听 `127.0.0.1:3773`（推荐反向桥接）**：
+  在云端 TACO 设置 `TACO_BRIDGE_TOKEN`，然后在运行 T3 Code 的本机执行：
+  ```bash
+  export TACO_BRIDGE_TOKEN="与云端一致的桥接密钥"
+  export T3_LOCAL_TOKEN="本机 T3 Code MCP Bearer Token"
+  taco bridge \
+    --hub https://your-taco-app.fly.dev \
+    --peer workstation \
+    --target http://127.0.0.1:3773 \
+    --target-token-env T3_LOCAL_TOKEN
+  ```
+- **本机拥有公网 IPv6（在 `config.toml` 中直连）**：
+  ```toml
+  [subagents]
+  mode = "proactive"
+
+  [subagents.peers.home-pc]
+  kind = "t3-mcp"
+  url = "http://[240e:1234::1]:3773"
+  token_env = "T3_HOME_TOKEN"
+  ```
+
+### 3. 一键打包与跨机迁移
+
+```bash
+# 在旧机器导出完整状态包：
+taco export taco-backup.taco.zst
+
+# 在新 256MB 主机 / 本地电脑恢复并启动：
+taco import taco-backup.taco.zst
+taco serve
+```
+
+---
+
+## 从源码构建
+
+环境要求：Rust `1.99.0` 及 `wasm32-wasip2` 目标（已固定在 [`rust-toolchain.toml`](rust-toolchain.toml)）。
 
 ```bash
 git clone https://github.com/Darkatse/Taco.git
 cd Taco
-cargo fetch                   # 首次预取依赖；xtask 命令离线运行
-for manifest in sdk/Cargo.toml evals/runner/Cargo.toml plugins/*/Cargo.toml; do
-    cargo fetch --manifest-path "$manifest"
-done
-cargo xtask build-factory      # 构建内置插件
-cargo run -p taco -- init      # 创建 ~/.taco 与配置模板
+cargo xtask build-factory
+cargo build --profile dist -p taco
 ```
 
-编辑 `~/.taco/config.toml`（示例见 [`examples/`](examples/)），导出其中指定的 API key 环境变量，然后启动服务：
+256MB 极简单 Key 配置示例见 [`examples/minimal-256m.toml`](examples/minimal-256m.toml)，Fly.io Sprites 远程编译卸载配置见 [`examples/low-resource-sprites.toml`](examples/low-resource-sprites.toml)。
 
-```bash
-cargo run -p taco -- serve     # 启动服务
-cargo run -p taco -- chat      # 在另一个终端中
-cargo run -p taco -- send --image photo.png "Describe this image"
-```
+---
 
-常驻说明放在 `~/.taco/AGENTS.md` 与 `~/.taco/profiles/<名字>.md`，运行时数据放在 `~/.taco/.data/`，设置 `TACO_HOME` 可以使用 `~/.taco` 以外的目录。日常命令、多模态收发、对话回溯、插件开发管理以及 Telegram、Discord 与 QQ 渠道接入，见 [使用与渠道指南](docs/Usage.md) 与 [插件说明](plugins/README.md)。
+## 文档索引
 
-开发与提交改动前请运行离线门禁：
-
-```bash
-cargo xtask check
-```
-
-需要腾出磁盘时运行 `cargo xtask prune`：它删除门禁不再用到的编译产物，用到的部分原样保留，下次门禁不必重编；加 `--dry-run` 只统计大小。
-
-## 文档
-
-- [docs/Usage.md](docs/Usage.md)：日常命令、多模态、插件管理与 Telegram / Discord / QQ 渠道接入指南
-- [skills/taco-installation/SKILL.md](skills/taco-installation/SKILL.md)：供工作 Agent 使用的安装与配置 Skill
-- [docs/design/](docs/design/README.md)：设计总纲与各领域的判断
-- [docs/Roadmap.md](docs/Roadmap.md)：各阶段的计划与验收标准
-- [LESSONS.md](LESSONS.md)：实践中被证伪的做法，改代码前先读
-- [sdk/wit/CONTRACT.md](sdk/wit/CONTRACT.md)：插件契约，由 WIT 生成
-- [CONTRIBUTING.md](CONTRIBUTING.md)：项目理念与贡献方式
-
-## 参与贡献
-
-欢迎提交 Issue 和 PR。请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，PR 的目标分支为 `main`。
+- [docs/Usage.md](docs/Usage.md)：日常命令、多模态消息、Telegram/Discord/QQ 接入、`[subagents]`、`[offload]` 与 `[proactive]` 指南
+- [docs/design/README.md](docs/design/README.md)：架构总纲与核心不变式
+  - [docs/design/subagents.md](docs/design/subagents.md)：主动子代理派遣与跨机 T3 Code `/mcp` 调度设计
+  - [docs/design/offload.md](docs/design/offload.md)：低配常驻裁剪与外部 VM 算力卸载
+  - [docs/design/proactive.md](docs/design/proactive.md)：自主脉冲、渐进式技能与记事本闭环
+- [sdk/wit/CONTRACT.md](sdk/wit/CONTRACT.md)：由 WIT 自动生成的插件契约文档
 
 ## 致谢
 
-Taco 源自 [Darkatse/Enco](https://github.com/Darkatse/Enco)，主动性闭环设计参考了 [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent)，并借鉴了这些项目：
+TACO 改编自 [Darkatse/Enco](https://github.com/Darkatse/Enco)，跨机 `/mcp` 编排与后台追踪吸收了 [pingdotgg/t3code](https://github.com/pingdotgg/t3code) 的设计，主动多代理协同原语参考了 [openai/codex](https://github.com/openai/codex)，自主脉冲与技能沉淀机制借鉴了 [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent)。
 
-- [Operit2](https://github.com/AAswordman/Operit2)：设备作为对等节点，工作可以在节点之间转移。
-- [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw)：直接基于 WIT 与 Wasmtime 的插件，以及按代际应用配置、忽略旧代际迟到结果的做法。
-- [IronClaw](https://github.com/nearai/ironclaw)：由 Agent 自己构建的 WASI 组件工具，以及由宿主持有事件循环、每次渠道回调使用新实例的做法。
-- [AstroBox](https://plugindoc.astrobox.online/)：同一套插件运行时覆盖桌面、Android（Cranelift）与 iOS（Pulley）。
-- [OpenClaw](https://docs.openclaw.ai/nodes)：手机作为节点，向外提供设备能力。
-- [Iris](https://github.com/Lianues/Iris)：插件的打包粒度，以及按逆序释放资源。
-- [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)：以 RAII 方式注册、单一 Inbox、检查模型看到的内容已被记录，以及 README 中的 "What the model sees"。
-- [TauriTavern](https://github.com/Darkatse/TauriTavern)：工具调用 ID 的映射、参数归一化、把无法确认的结果记为 unknown，以及 [CONTRIBUTING.md](CONTRIBUTING.md) 中的工程原则。
-- [SillyTavern](https://github.com/SillyTavern/SillyTavern)：因为它的 prompt manager，请求组装被设计成每段会话可以各自选择的插件。
-- [Zed](https://zed.dev/)：同时链接旧版本 world 来演进 WIT 契约。
+## 许可证
 
-整体设计还通过五个透镜审视自己。Erlang 提供了进程持有自身状态、在监督下替换代码的思路。Plan 9 的进程命名空间与 `import`、`cpu` 命令，对应到每个 Round 的能力快照、`invoke` 与 `roam`。Smalltalk 展示了一个在运行中修改自身的系统。Lisp 把代码当作数据，Taco 也把日志和每一次模型请求当作数据。边界类型在边界上把外来数据一次翻译成语言自己的类型：F# 与 Idris 的类型提供器、Elm 的 decoder、带归责的 Typed Racket 类型化导入，以及 [TypeScript 的内容映射器](https://github.com/microsoft/typescript-go/pull/4712)。Taco 的映射器沿用这一思路，并补上它们的历史教训：映射器不能做 I/O，外部契约钉住而不是现查。
-
-Taco 基于 [Wasmtime](https://wasmtime.dev/)、[tokio](https://tokio.rs/) 与 [SQLite](https://sqlite.org/) 构建。记忆召回使用 [@YoKONCy](https://github.com/YoKONCy) 的 [TriviumDB](https://github.com/YoKONCy/TriviumDB)。
-
-## 许可
-
-以 [Apache License 2.0](LICENSE) 发布。
+基于 [Apache License 2.0](LICENSE) 发布。

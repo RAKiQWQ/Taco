@@ -881,6 +881,8 @@ interface composer {
         check,
         /// Consolidate durable memories, reusable skills and stale notes.
         curate,
+        /// Deliver an asynchronous completion or failure report from a remote subagent task.
+        subagent,
     }
 
     /// An autonomous background wake-up delivered while the Session is idle.

@@ -14,6 +14,8 @@ pub(crate) fn open(path: &Path) -> rusqlite::Result<(Connection, Option<u32>)> {
         "PRAGMA journal_mode=WAL;
          PRAGMA synchronous=FULL;
          PRAGMA foreign_keys=ON;
+         PRAGMA cache_size=-512;
+         PRAGMA temp_store=FILE;
          PRAGMA busy_timeout=5000;",
     )?;
     Ok((connection, version))

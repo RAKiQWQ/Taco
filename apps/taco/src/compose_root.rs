@@ -3,12 +3,14 @@ use anyhow::Result;
 use std::sync::Arc;
 use taco_host::{
     InstructionsContextSource, LIFELINE, Memories, MemoryContextSource, MemoryPaths, Notepad,
-    OffloadAccess, PulseSupervisor, Skills, SqliteStore, StorePaths, SystemClock,
+    OffloadAccess, PulseSupervisor, Skills, SqliteStore, StorePaths, SubagentSupervisor, Subagents,
+    SystemClock,
     development::{Development, FactorySources, Following, Manual},
     development_tool_specs, development_tools, memory_tool_specs, memory_tools,
     native_tools_with_offload, notepad_tool_specs, notepad_tools, self_status_spec,
     skill_tool_specs, skill_tools,
     status::HostBuild,
+    subagent_tool_specs, subagent_tools,
 };
 use taco_kernel::{FactoryPlugin, Kernel, KernelDeps, RegistryDeps, Store, Tool};
 use taco_wasm::{WasmRuntime, plugin_limits};
@@ -26,12 +28,18 @@ pub(crate) struct Application {
     pub kernel: Arc<Kernel>,
     pub memories: Arc<Memories>,
     pub development: Arc<Development>,
+    pub subagents: Arc<Subagents>,
+    pub subagent_supervisor: SubagentSupervisor,
     pub channels: taco_host::channel::ChannelSupervisor,
     pub pulse: PulseSupervisor,
     pub manual: Following,
     pub paths: Paths,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "composition root wires every host subsystem once in dependency order"
+)]
 pub(crate) async fn compose(paths: &Paths) -> Result<Arc<Application>> {
     tokio::fs::create_dir_all(paths.workspace()).await?;
     let store = SqliteStore::open(
@@ -86,9 +94,13 @@ pub(crate) async fn compose(paths: &Paths) -> Result<Arc<Application>> {
     .await?;
     let skills = Skills::new(paths.skills());
     let notepad = Notepad::open(paths.notepad_db(), clock.clone()).await?;
+    let subagents = Subagents::open(paths.subagents_db(), registry.clone(), clock.clone())
+        .await
+        .map_err(|e| anyhow::anyhow!(e))?;
     tools.extend(memory_tools(memories.clone())?);
     tools.extend(skill_tools(skills.clone())?);
     tools.extend(notepad_tools(notepad.clone())?);
+    tools.extend(subagent_tools(subagents.clone())?);
     tools.extend(development_tools(development.clone(), registry.clone())?);
     let status = Arc::new(crate::status::StatusTool::default());
     tools.push(status.clone());
@@ -96,9 +108,10 @@ pub(crate) async fn compose(paths: &Paths) -> Result<Arc<Application>> {
         store: store.clone(),
         registry,
         home: paths.home.clone(),
-        owner_instructions: Arc::new(InstructionsContextSource::owner_with_skills(
+        owner_instructions: Arc::new(InstructionsContextSource::owner_with_skills_and_subagents(
             paths.owner_instructions(),
             skills,
+            subagents.clone(),
         )),
         profile_instructions: Arc::new(InstructionsContextSource::profile(paths.profiles())),
         memories: Arc::new(MemoryContextSource::new(memories.clone())),
@@ -111,6 +124,8 @@ pub(crate) async fn compose(paths: &Paths) -> Result<Arc<Application>> {
         revision: env!("TACO_REVISION").into(),
     };
     let pulse = PulseSupervisor::start(kernel.clone(), notepad, clock.clone());
+    let subagent_supervisor =
+        SubagentSupervisor::start(kernel.clone(), subagents.clone(), clock.clone());
     let application = Arc::new(Application {
         channels: taco_host::channel::ChannelSupervisor::start(
             kernel.clone(),
@@ -119,6 +134,8 @@ pub(crate) async fn compose(paths: &Paths) -> Result<Arc<Application>> {
             build.clone(),
         ),
         pulse,
+        subagent_supervisor,
+        subagents,
         build,
         kernel,
         memories,
@@ -155,6 +172,7 @@ fn host_tool_names(tools: &[Arc<dyn Tool>]) -> Result<Vec<String>> {
         .chain(memory_tool_specs()?)
         .chain(skill_tool_specs()?)
         .chain(notepad_tool_specs()?)
+        .chain(subagent_tool_specs()?)
         .chain(development_tool_specs()?)
         .chain([self_status_spec()])
         .chain(taco_kernel::builtin_tool_specs()?)

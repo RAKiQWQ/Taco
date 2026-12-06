@@ -1,19 +1,20 @@
+mod bridge;
 mod chat;
 mod client;
 mod compose_root;
 mod daemon;
+mod lifecycle;
 mod paths;
 mod protocol;
 mod send;
 mod status;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use paths::Paths;
 use protocol::{Command, Output};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use taco_core::{AttemptId, EventId, MemoryId, Reason, RegistrationId, ScheduleId};
-use tokio::io::AsyncWriteExt;
 
 #[derive(Parser)]
 #[command(
@@ -61,7 +62,28 @@ enum Action {
     },
     /// Initialize the home directories and bundled SDK without replacing existing intent.
     Init,
+    /// Pack Taco's home and SQLite databases into a portable `.zst` migration bundle.
+    Export {
+        archive: PathBuf,
+    },
+    /// Restore a portable `.zst` migration bundle into Taco's home.
+    Import {
+        archive: PathBuf,
+    },
     Serve,
+    /// Connect a local T3 Code `/mcp` endpoint outbound to a remote Taco `[subagents.hub]`.
+    Bridge {
+        #[arg(long)]
+        hub: String,
+        #[arg(long)]
+        peer: String,
+        #[arg(long, default_value = "TACO_BRIDGE_TOKEN")]
+        bridge_token_env: String,
+        #[arg(long, default_value = "http://127.0.0.1:3773")]
+        target: String,
+        #[arg(long)]
+        target_token_env: Option<String>,
+    },
     Chat {
         #[arg(long, default_value = "main")]
         session: String,
@@ -173,12 +195,14 @@ const RETURN_FREED_MEMORY: std::time::Duration = std::time::Duration::from_secs(
 /// mimalloc returns memory only when the program next calls into it, so a daemon that goes quiet
 /// would keep it. Returning it at every free instead flushes the TLB for pages about to be reused.
 fn return_freed_memory() -> std::io::Result<()> {
+    let force_release = linux_total_memory_mib().is_some_and(|mib| mib <= 1024);
     std::thread::Builder::new()
         .name("taco-allocator".into())
-        .spawn(|| {
+        .stack_size(256 * 1024)
+        .spawn(move || {
             loop {
                 std::thread::sleep(RETURN_FREED_MEMORY);
-                mimalloc::collect(false);
+                mimalloc::collect(force_release);
             }
         })
         .map(drop)
@@ -188,22 +212,40 @@ fn main() -> Result<()> {
     build_runtime()?.block_on(run_cli())
 }
 
-/// Bound Tokio worker and blocking pools on 1c1g hosts instead of keeping 512 blocking stacks.
+/// Bound Tokio worker and blocking pools for 256M-1G hosts instead of keeping 512 8MiB stacks.
 fn build_runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    let low_mem = linux_total_memory_mib().is_some_and(|mib| mib <= 2048);
-    let default_workers = std::thread::available_parallelism()
-        .map(|cores| cores.get().clamp(1, if low_mem { 2 } else { 4 }))
-        .unwrap_or(2);
+    let mem_mib = linux_total_memory_mib();
+    let ultra_low = mem_mib.is_some_and(|mib| mib <= 512)
+        || std::env::var_os("TACO_LOW_MEMORY")
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    let low_mem = ultra_low || mem_mib.is_some_and(|mib| mib <= 2048);
+    let default_workers = if ultra_low {
+        1
+    } else {
+        std::thread::available_parallelism()
+            .map(|cores| cores.get().clamp(1, if low_mem { 2 } else { 4 }))
+            .unwrap_or(2)
+    };
     let workers = std::env::var("TACO_TOKIO_WORKERS")
         .ok()
         .and_then(|raw| raw.parse::<usize>().ok())
         .filter(|count| *count >= 1)
         .unwrap_or(default_workers);
-    tokio::runtime::Builder::new_multi_thread()
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    builder
         .worker_threads(workers)
-        .max_blocking_threads(if low_mem { 16 } else { 64 })
-        .enable_all()
-        .build()
+        .max_blocking_threads(if ultra_low {
+            6
+        } else if low_mem {
+            16
+        } else {
+            64
+        })
+        .enable_all();
+    if low_mem {
+        builder.thread_stack_size(512 * 1024);
+    }
+    builder.build()
 }
 
 fn linux_total_memory_mib() -> Option<u64> {
@@ -267,7 +309,18 @@ async fn run_cli() -> Result<()> {
                 output: Output::for_json(json),
             },
         },
-        Action::Init => return init(&paths).await,
+        Action::Init => return lifecycle::init(&paths).await,
+        Action::Export { archive } => return lifecycle::export_home(&paths, &archive),
+        Action::Import { archive } => return lifecycle::import_home(&paths, &archive).await,
+        Action::Bridge {
+            hub,
+            peer,
+            bridge_token_env,
+            target,
+            target_token_env,
+        } => {
+            return bridge::run(hub, peer, bridge_token_env, target, target_token_env).await;
+        }
         Action::Serve => {
             tracing_subscriber::fmt()
                 .with_env_filter(
@@ -355,70 +408,12 @@ async fn run_cli() -> Result<()> {
     Ok(())
 }
 
-#[expect(
-    clippy::print_stdout,
-    reason = "printing the result is this command's interface"
-)]
-async fn init(paths: &Paths) -> Result<()> {
-    tokio::fs::create_dir_all(paths.workspace()).await?;
-    tokio::fs::create_dir_all(paths.data()).await?;
-    tokio::fs::create_dir_all(paths.profiles()).await?;
-    tokio::fs::create_dir_all(paths.skills()).await?;
-    let template = include_str!("../../../examples/deepseek-gemini.toml");
-    ensure!(
-        template.matches(EXAMPLE_TIMEZONE).count() == 1,
-        "the configuration template must contain `{EXAMPLE_TIMEZONE}` exactly once"
-    );
-    let timezone = iana_time_zone::get_timezone()
-        .ok()
-        .and_then(|name| name.parse::<taco_core::Tz>().ok());
-    let line = timezone.map_or_else(
-        || format!("# {EXAMPLE_TIMEZONE}  # Set your IANA time zone before starting Taco."),
-        |zone| format!("timezone = \"{zone}\""),
-    );
-    let config = template.replacen(EXAMPLE_TIMEZONE, &line, 1);
-    if create_new(&paths.config(), config.as_bytes()).await? && timezone.is_none() {
-        println!(
-            "Could not detect an IANA time zone. Set timezone in {} before starting Taco.",
-            paths.config().display()
-        );
-    }
-    compose_root::sdk()?.write(&paths.home).await?;
-    taco_host::development::Development::initialize(&paths.home).await?;
-    println!(
-        "Taco home: {}\nEdit {}, set its API key environment variables, then run `taco serve` and `taco chat`.",
-        paths.home.display(),
-        paths.config().display()
-    );
-    Ok(())
-}
-
-/// The template's timezone line, replaced by the detected zone.
-const EXAMPLE_TIMEZONE: &str = "timezone = \"America/New_York\"";
-
-/// Create a file unless it exists; return whether it was created.
 /// The daemon reads these paths from its own working directory.
 fn absolute(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
     Ok(paths
         .iter()
         .map(std::path::absolute)
         .collect::<Result<_, _>>()?)
-}
-
-async fn create_new(path: &Path, bytes: &[u8]) -> Result<bool> {
-    match tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .await
-    {
-        Ok(mut file) => {
-            file.write_all(bytes).await?;
-            Ok(true)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-        Err(e) => Err(e).with_context(|| format!("create {}", path.display())),
-    }
 }
 
 impl Output {

@@ -50,6 +50,7 @@ async fn run(listener: UnixListener, paths: &Paths) -> Result<()> {
     let application = compose_root::compose(paths).await?;
     let kernel = application.kernel.clone();
     let stop = CancellationToken::new();
+    crate::lifecycle::maybe_auto_apply(&application, &stop).await;
     let mut connections = JoinSet::new();
     tracing::info!(socket = %paths.socket().display(), "Taco ready");
     let accept_result: Result<()> = loop {
@@ -81,6 +82,11 @@ async fn run(listener: UnixListener, paths: &Paths) -> Result<()> {
     drop(listener);
     stop.cancel();
     let pulse_result = application.pulse.shutdown().await;
+    let subagent_result = application
+        .subagent_supervisor
+        .shutdown()
+        .await
+        .map_err(|e| anyhow::anyhow!(e));
     let channel_result = application.channels.shutdown().await;
     let manual_result = application.manual.shutdown().await;
     let (kernel_result, ()) = tokio::join!(kernel.shutdown(), async {
@@ -88,6 +94,7 @@ async fn run(listener: UnixListener, paths: &Paths) -> Result<()> {
     });
     accept_result?;
     pulse_result?;
+    subagent_result?;
     channel_result?;
     manual_result?;
     kernel_result?;
@@ -386,6 +393,7 @@ async fn process(
                 .apply(kernel.registry(), Initiator::Owner { reason }, stop)
                 .await
                 .map_err(development_error)?;
+            application.subagents.notify_supervisor();
             render(output, &applied, || applied.document())
         }
         Command::History { query, output } => {

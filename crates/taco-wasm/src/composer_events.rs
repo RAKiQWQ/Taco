@@ -121,6 +121,7 @@ fn event_body(
             kind: match cycle {
                 PulseKind::Check => wire::PulseKind::Check,
                 PulseKind::Curate => wire::PulseKind::Curate,
+                PulseKind::Subagent => wire::PulseKind::Subagent,
             },
             text: text.clone(),
         }),

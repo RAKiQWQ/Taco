@@ -99,8 +99,27 @@ impl EventId {
         hasher.update(&[match kind {
             crate::PulseKind::Check => 1,
             crate::PulseKind::Curate => 2,
+            crate::PulseKind::Subagent => 3,
         }]);
         hasher.update(&slot.to_le_bytes());
+        let mut random = [0_u8; 16];
+        random[6..].copy_from_slice(&hasher.finalize().as_bytes()[..10]);
+        let millis = u64::try_from(at.timestamp_millis()).unwrap_or(0);
+        Self(ulid::Ulid::from_parts(millis, u128::from_be_bytes(random)))
+    }
+
+    /// Deterministic identity for one remote subagent task settlement so restarts never duplicate it.
+    pub fn subagent_report(
+        session: SessionId,
+        task_id: &str,
+        run_seq: u64,
+        at: crate::DateTime<crate::Utc>,
+    ) -> Self {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"subagent-report:");
+        hasher.update(&session.0.to_bytes());
+        hasher.update(task_id.as_bytes());
+        hasher.update(&run_seq.to_le_bytes());
         let mut random = [0_u8; 16];
         random[6..].copy_from_slice(&hasher.finalize().as_bytes()[..10]);
         let millis = u64::try_from(at.timestamp_millis()).unwrap_or(0);

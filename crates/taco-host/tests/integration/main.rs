@@ -19,6 +19,7 @@ mod registry;
 mod silence;
 mod status;
 mod store;
+mod subagents;
 mod support;
 mod tools;
 mod working_dir;

@@ -963,6 +963,7 @@ Purpose of an autonomous idle wake-up.
 
 - `check`: Review open watch items, commitments and notepad state.
 - `curate`: Consolidate durable memories, reusable skills and stale notes.
+- `subagent`: Deliver an asynchronous completion or failure report from a remote subagent task.
 
 #### record `pulse`
 

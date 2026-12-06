@@ -23,6 +23,7 @@
 |---|---|
 | 初始化主目录与 SDK | `taco init` |
 | 启动后台守护进程 | `taco serve` |
+| 将本机 T3 Code 反向桥接到远程 Taco | `taco bridge --hub <url> --peer <name>` |
 | 进入交互式终端对话 | `taco chat [--session <name>]` |
 | 发送单条消息或文件 | `taco send [--session <name>] [--wait] [--file <path> ...] [text]` |
 | 查看运行中、已登记与 home 三层状态 | `taco status [--json]` |
@@ -217,6 +218,29 @@ min_idle_minutes = 10
 curate_interval_hours = 12
 quiet_hours = "23:00-08:00"
 ```
+
+## 跨机 T3 Code 子代理主动调度（`[subagents]`）
+
+Taco 支持通过 IPv6 / HTTPS 直连（`t3-mcp`）或反向桥接隧道（`t3-bridge` + `taco bridge`）调度其他机器上的 [T3 Code](https://github.com/pingdotgg/t3code) `/mcp` 接口（详见 [`docs/design/subagents.md`](design/subagents.md)）：
+
+```toml
+[subagents]
+mode = "proactive"
+max_concurrent = 8
+
+[subagents.hub]
+listen = "[::]:8080"
+token_env = "TACO_BRIDGE_TOKEN"
+
+[subagents.peers.ipv6-devbox]
+kind = "t3-mcp"
+url = "http://[240e:1234::1]:3773"
+token_env = "T3_DEVBOX_TOKEN"
+
+[subagents.peers.local-workstation]
+kind = "t3-bridge"
+```
+
 
 - **技能目录**：位于 `~/.taco/skills/<name>/SKILL.md`（每个 `SKILL.md` 顶部需带 `name` 与不超过 80 字的单行 `description` YAML 头）。常驻上下文仅注入摘要索引，Agent 通过 `skill_view` 按需加载全文或 `references/*`，并通过 `skill_manage` 创建、修补、归档与恢复技能。
 - **跨轮次记事本**：Agent 通过 `notepad` 工具（存储于 `~/.taco/.data/notepad.db`，单键上限 16 KiB、单主题上限 64 KiB，默认主题 `pulse`）持久化巡检水位线、游标与待办事项。

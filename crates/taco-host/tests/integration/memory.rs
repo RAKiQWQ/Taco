@@ -384,3 +384,57 @@ async fn register_previous_host_config(
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn omitted_memory_table_runs_zero_embedding_lexical_recall() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut doc = configuration();
+    doc.as_object_mut().unwrap().remove("memory");
+    doc["endpoint"].as_object_mut().unwrap().remove("embed");
+    prepare_home(dir.path(), &doc).await;
+
+    let provider = ScriptedProvider::new(vec![]);
+    let store = Arc::new(open_store(dir.path()).await);
+    let runtime = factory_runtime(fixture(provider.clone(), provider));
+    let reg_deps = registry_deps(store, runtime, FACTORY_BYTES);
+    let (_dev, registry) = open_home(
+        dir.path(),
+        Arc::new(open_store(dir.path()).await),
+        reg_deps,
+        doc,
+    )
+    .await;
+
+    let memories = Memories::open(
+        MemoryPaths {
+            db: dir.path().join("memory.db"),
+            index: dir.path().join("memory-index"),
+        },
+        registry,
+        Arc::new(taco_host::SystemClock),
+    )
+    .await
+    .unwrap();
+    assert!(!dir.path().join("memory-index").exists());
+
+    memories
+        .save(
+            "Owner deploys Taco on a 256MB Fly.io Firecracker VM.".into(),
+            false,
+        )
+        .await
+        .unwrap();
+    memories
+        .save("Owner prefers oolong tea in the afternoon.".into(), false)
+        .await
+        .unwrap();
+
+    let recalled = memories
+        .recall("256MB Fly.io", 1, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(recalled.lexical_only.is_none());
+    assert_eq!(recalled.unindexed.len(), 1);
+    assert!(recalled.unindexed[0].text.contains("256MB"));
+    assert!(!dir.path().join("memory-index").exists());
+}

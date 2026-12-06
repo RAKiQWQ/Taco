@@ -1,0 +1,131 @@
+//! Outbound `taco bridge` edge worker forwarding queued MCP calls to a local T3 Code `/mcp`.
+use super::{BridgeRequest, BridgeResponse, BridgeWorkerConfig};
+use std::{collections::BTreeMap, time::Duration};
+use tokio_util::sync::CancellationToken;
+
+/// Run the outbound `taco bridge` loop until `stop` is cancelled.
+pub async fn run_bridge_worker(
+    config: BridgeWorkerConfig,
+    stop: CancellationToken,
+) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| format!("build HTTP client: {e}"))?;
+    let hub = config.hub_url.trim_end_matches('/').to_owned();
+    let target_mcp = format!("{}/mcp", config.target_url.trim_end_matches('/'));
+    let poll_url = format!("{hub}/v1/bridge/poll?peer={}", config.peer);
+    let reply_url = format!("{hub}/v1/bridge/reply?peer={}", config.peer);
+    let mut backoff = Duration::from_secs(1);
+
+    loop {
+        if stop.is_cancelled() {
+            return Ok(());
+        }
+        let poll = tokio::select! {
+            biased;
+            () = stop.cancelled() => return Ok(()),
+            res = client.get(&poll_url).bearer_auth(&config.bridge_token).send() => res,
+        };
+        let resp = match poll {
+            Ok(r) => r,
+            Err(err) => {
+                tracing::warn!(%err, "bridge poll failed; backing off");
+                tokio::select! {
+                    () = stop.cancelled() => return Ok(()),
+                    () = tokio::time::sleep(backoff) => {}
+                }
+                backoff = (backoff * 2).min(Duration::from_secs(15));
+                continue;
+            }
+        };
+        backoff = Duration::from_secs(1);
+        if resp.status().as_u16() == 204 {
+            continue;
+        }
+        if resp.status().as_u16() == 401 {
+            return Err("hub rejected bridge token (HTTP 401)".into());
+        }
+        if !resp.status().is_success() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            continue;
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("read poll body: {e}"))?;
+        let Ok(req) = serde_json::from_slice::<BridgeRequest>(&bytes) else {
+            continue;
+        };
+        let client_clone = client.clone();
+        let target_url = target_mcp.clone();
+        let target_tok = config.target_token.clone();
+        let reply_endpoint = reply_url.clone();
+        let hub_tok = config.bridge_token.clone();
+        tokio::spawn(async move {
+            let bridged =
+                forward_to_local_mcp(&client_clone, &target_url, target_tok.as_deref(), req).await;
+            if let Ok(payload) = serde_json::to_vec(&bridged) {
+                let _ = client_clone
+                    .post(&reply_endpoint)
+                    .bearer_auth(&hub_tok)
+                    .header("content-type", "application/json")
+                    .body(payload)
+                    .send()
+                    .await;
+            }
+        });
+    }
+}
+
+async fn forward_to_local_mcp(
+    client: &reqwest::Client,
+    target_mcp: &str,
+    target_token: Option<&str>,
+    req: BridgeRequest,
+) -> BridgeResponse {
+    let mut builder = client
+        .post(target_mcp)
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream");
+    for (k, v) in &req.headers {
+        let lower = k.to_ascii_lowercase();
+        if lower != "authorization" && lower != "host" && lower != "content-length" {
+            builder = builder.header(lower, v);
+        }
+    }
+    if let Some(tok) = target_token {
+        builder = builder.bearer_auth(tok);
+    } else if let Some(auth) = req.headers.get("authorization") {
+        builder = builder.header("authorization", auth);
+    }
+    match builder.body(req.body).send().await {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let mut headers = BTreeMap::new();
+            for (name, val) in resp.headers() {
+                if let Ok(text) = val.to_str() {
+                    headers.insert(name.as_str().to_ascii_lowercase(), text.to_owned());
+                }
+            }
+            let body = resp
+                .bytes()
+                .await
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                .unwrap_or_default();
+            BridgeResponse {
+                request_id: req.request_id,
+                status,
+                headers,
+                body,
+            }
+        }
+        Err(err) => BridgeResponse {
+            request_id: req.request_id,
+            status: 502,
+            headers: BTreeMap::new(),
+            body: serde_json::json!({ "error": format!("local T3 Code unreachable: {err}") })
+                .to_string(),
+        },
+    }
+}

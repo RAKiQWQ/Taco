@@ -28,6 +28,9 @@ use wasmtime::component::{Component, HasSelf, Linker};
 pub struct WasmRuntime {
     engine: Arc<WasmEngine>,
     http: reqwest::Client,
+    /// Serializes concurrent Cranelift JIT compilations on 256M-1G hosts so 11 factory plugins
+    /// never multiply peak compiler working sets simultaneously.
+    compile_gate: Option<tokio::sync::Semaphore>,
 }
 
 /// Why the plugin runtime could not start.
@@ -47,12 +50,15 @@ pub enum WasmError {
 impl WasmRuntime {
     /// Start the shared engine and its epoch clock thread, and build the HTTP client.
     pub fn new() -> Result<Self, WasmError> {
+        let compile_gate =
+            crate::engine::low_resource_host().then(|| tokio::sync::Semaphore::new(1));
         Ok(Self {
             engine: Arc::new(WasmEngine::new()?),
             http: reqwest::Client::builder()
                 .user_agent(crate::host_imports::USER_AGENT)
                 .redirect(same_origin_redirects())
                 .build()?,
+            compile_gate,
         })
     }
 }
@@ -90,12 +96,17 @@ fn same_major(version: &str) -> bool {
 impl Runtime for WasmRuntime {
     async fn load(&self, artifact: &[u8], settings: &PluginSettings) -> Result<Loaded, LoadError> {
         let hash = ContentHash::of(artifact);
+        let permit = match &self.compile_gate {
+            Some(gate) => Some(gate.acquire().await.map_err(load_error)?),
+            None => None,
+        };
         let bytes = artifact.to_vec();
         let engine = self.engine.engine.clone();
         let component = tokio::task::spawn_blocking(move || Component::new(&engine, &bytes))
             .await
             .map_err(load_error)?
             .map_err(load_error)?;
+        drop(permit);
         check_contract(&component, &self.engine.engine)?;
         let mut linker = Linker::new(&self.engine.engine);
         wasmtime_wasi::p2::add_to_linker_async(&mut linker).map_err(load_error)?;

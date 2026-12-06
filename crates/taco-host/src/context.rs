@@ -5,6 +5,7 @@
 use crate::{
     development::{EntryError, EntryProblem},
     skills::Skills,
+    subagents::Subagents,
 };
 use async_trait::async_trait;
 use serde::Serialize;
@@ -18,7 +19,7 @@ use taco_kernel::{ContextError, ContextQuery, ContextSource};
 /// The extension of a profile-instructions file, `<profile>.md`.
 const EXTENSION: &str = "md";
 
-/// Supplies either the owner instructions (plus active skill summaries) or profile instructions.
+/// Supplies either the owner instructions (plus active skill summaries and subagent policy) or profile instructions.
 pub struct InstructionsContextSource {
     source: Instructions,
 }
@@ -27,6 +28,7 @@ enum Instructions {
     Owner {
         path: PathBuf,
         skills: Option<Arc<Skills>>,
+        subagents: Option<Arc<Subagents>>,
     },
     Profile(PathBuf),
 }
@@ -35,7 +37,11 @@ impl InstructionsContextSource {
     /// Read the owner instructions from this file.
     pub fn owner(path: PathBuf) -> Self {
         Self {
-            source: Instructions::Owner { path, skills: None },
+            source: Instructions::Owner {
+                path,
+                skills: None,
+                subagents: None,
+            },
         }
     }
 
@@ -45,6 +51,22 @@ impl InstructionsContextSource {
             source: Instructions::Owner {
                 path,
                 skills: Some(skills),
+                subagents: None,
+            },
+        }
+    }
+
+    /// Read the owner instructions and append both active skill summaries and `[subagents]` policy.
+    pub fn owner_with_skills_and_subagents(
+        path: PathBuf,
+        skills: Arc<Skills>,
+        subagents: Arc<Subagents>,
+    ) -> Self {
+        Self {
+            source: Instructions::Owner {
+                path,
+                skills: Some(skills),
+                subagents: Some(subagents),
             },
         }
     }
@@ -62,8 +84,12 @@ impl ContextSource for InstructionsContextSource {
     type Supply = Option<String>;
 
     async fn contribute(&self, query: &ContextQuery) -> Result<Option<String>, ContextError> {
-        let (path, skills) = match &self.source {
-            Instructions::Owner { path, skills } => (path.clone(), skills.clone()),
+        let (path, skills, subagents) = match &self.source {
+            Instructions::Owner {
+                path,
+                skills,
+                subagents,
+            } => (path.clone(), skills.clone(), subagents.clone()),
             Instructions::Profile(directory) => {
                 let files = list(directory)
                     .await
@@ -72,29 +98,36 @@ impl ContextSource for InstructionsContextSource {
                     .into_iter()
                     .find(|file| file.profile.as_ref() == Some(&query.session.profile))
                 {
-                    Some(file) => (file.path, None),
+                    Some(file) => (file.path, None, None),
                     None => return Ok(None),
                 }
             }
         };
-        let base = match tokio::fs::read_to_string(&path).await {
-            Ok(text) => Some(text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        let mut sections = Vec::new();
+        match tokio::fs::read_to_string(&path).await {
+            Ok(text) if !text.trim().is_empty() => sections.push(text.trim_end().to_owned()),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(ContextError(format!("{}: {e}", path.display()))),
-        };
-        let Some(skills) = skills else {
-            return Ok(base);
-        };
-        let index = skills
-            .index_markdown()
-            .await
-            .map_err(|e| ContextError(e.to_string()))?;
-        Ok(match (base, index) {
-            (Some(owner), Some(index)) => Some(format!("{}\n\n{index}", owner.trim_end())),
-            (Some(owner), None) => Some(owner),
-            (None, Some(index)) => Some(index),
-            (None, None) => None,
-        })
+        }
+        if let Some(skills) = skills
+            && let Some(index) = skills
+                .index_markdown()
+                .await
+                .map_err(|e| ContextError(e.to_string()))?
+        {
+            sections.push(index);
+        }
+        if let Some(subagents) = subagents
+            && let Some(policy) = subagents.policy_markdown()
+        {
+            sections.push(policy);
+        }
+        if sections.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(sections.join("\n\n")))
+        }
     }
 }
 

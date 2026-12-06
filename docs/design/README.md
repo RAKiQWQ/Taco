@@ -150,7 +150,7 @@ Agent 拥有完整的系统权限，可以用 shell 删除任何文件；不设�
 | 内核与外界的边界（端口）、上限常量 | `crates/taco-kernel/src/ports/`、各 crate 的 `limits.rs` |
 | SQLite、blob、制品库 | `crates/taco-host/src/store/`，模式在 `schema.sql` |
 | 常驻说明、原生工具、渐进式技能与记事本 | `crates/taco-host/src/` 的 `context`、`tools/`、`skills`、`notepad` |
-| 外部 VM 算力卸载（Sprites / SSH）与主动性脉冲监督器 | `crates/taco-host/src/` 的 `offload`、`proactive` |
+| 外部 VM 算力卸载（Sprites / SSH）、主动性脉冲与跨机 T3 Code 子代理调度 | `crates/taco-host/src/` 的 `offload`、`proactive`、`subagents` |
 | 记忆与渠道连接 | `crates/taco-host/src/` 的 `memory/`、`channel/` |
 | 插件运行时、宿主导入、凭证 | `crates/taco-wasm` |
 | 组合根、守护进程、本地协议与 CLI | `apps/taco/src` |
@@ -174,6 +174,7 @@ Agent 拥有完整的系统权限，可以用 shell 删除任何文件；不设�
 | [记忆](memory.md) | 权威与派生索引、索引提名而权威裁决、相关性过滤 |
 | [低配常驻与远程算力卸载](offload.md) | 控制面与编译算力分离、远程构建守住本地准入、远程命令未知结算 |
 | [主动性：脉冲、渐进式技能与记事本](proactive.md) | 一等非交互脉冲与静默收尾、记忆/技能/记事本三元闭环 |
+| [主动子代理派遣与跨机 T3 Code 调度](subagents.md) | Codex 主动并行委派、T3 `/mcp` IPv6 直连与 `taco bridge` 反向隧道、崩溃可恢复 Follower |
 | [多节点](space.md) | CP、粘滞所有权与租约、invoke 与 roam、两种同步、移动端 |
 | [工程](engineering.md) | crate 边界、错误、禁止的结构、常量、构建、固定的工具链与文档门禁 |
 | [验证](verification.md) | 测试哲学、计时器、门禁、评测 |

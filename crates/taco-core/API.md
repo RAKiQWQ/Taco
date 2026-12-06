@@ -1653,6 +1653,14 @@ pub fn pulse(session: SessionId, kind: crate::PulseKind, slot: i64, at: crate::D
 
 Deterministic identity for one autonomous pulse slot so restarts never duplicate it.
 
+### `EventId::subagent_report`
+
+```rust
+pub fn subagent_report(session: SessionId, task_id: &str, run_seq: u64, at: crate::DateTime<crate::Utc>) -> Self
+```
+
+Deterministic identity for one remote subagent task settlement so restarts never duplicate it.
+
 Implements:
 
 ```rust
@@ -3265,6 +3273,7 @@ impl Serialize for ProviderSettings
 pub enum PulseKind {
     Check,
     Curate,
+    Subagent,
 }
 ```
 
@@ -3272,6 +3281,7 @@ Purpose of an autonomous background wake-up delivered while a Session is idle.
 
 - `Check` — Review open watch items, commitments and notepad state; reply only when warranted.
 - `Curate` — Consolidate durable memories, procedural skills and stale notes during idle time.
+- `Subagent` — Deliver an asynchronous completion or failure report from a dispatched remote subagent.
 
 Implements:
 

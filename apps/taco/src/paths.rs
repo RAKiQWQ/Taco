@@ -57,6 +57,9 @@ impl Paths {
     pub fn notepad_db(&self) -> PathBuf {
         self.data().join("notepad.db")
     }
+    pub fn subagents_db(&self) -> PathBuf {
+        self.data().join("subagents.db")
+    }
 
     pub fn socket(&self) -> PathBuf {
         self.data().join("taco.sock")

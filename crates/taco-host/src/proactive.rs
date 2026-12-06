@@ -486,6 +486,7 @@ fn render_pulse_text(kind: PulseKind, digest: Option<&str>) -> String {
              2. Prune completed or obsolete keys from `notepad`.\n\
              3. Finish silently with `reply_skip` unless an urgent issue requires the owner.",
         ),
+        PulseKind::Subagent => String::from("Asynchronous remote subagent report."),
     };
     if let Some(digest) = digest {
         text.push_str("\n\n");

@@ -13,7 +13,10 @@ Native storage, tools and context policies.
 - module `proactive` — Idle-gated autonomous background pulse and self-curation supervisor (`[proactive]`).
 - module `skills` — Progressive-disclosure skills stored under `<home>/skills/<name>/SKILL.md`.
 - module `status` — Taco's state as `self_status` reports it, and what in it needs attention.
-- struct `InstructionsContextSource` — Supplies either the owner instructions (plus active skill summaries) or profile instructions.
+- module `subagents` — Proactive multi-agent & cross-machine T3 Code orchestration (`[subagents]`).
+- struct `BridgeWorkerConfig` — Configuration for running an edge `taco bridge` worker process or task.
+- enum `DelegationMode` — Multi-agent delegation policy, modeled after Codex's `MultiAgentMode`.
+- struct `InstructionsContextSource` — Supplies either the owner instructions (plus active skill summaries and subagent policy) or profile instructions.
 - struct `Memories` — Sole entry point for memory writes and recall. The index never owns memory content.
 - struct `MemoryContextSource` — Offers the pinned memories, and the memories recalled for a new message, to each Round.
 - enum `MemoryError` — Why a memory operation failed.
@@ -35,6 +38,9 @@ Native storage, tools and context policies.
 - struct `Skills` — Owner of `<home>/skills`, providing synchronous and async access to procedural skills.
 - struct `SqliteStore` — Taco's store: the SQLite database, with the content files and node identity that go with it.
 - struct `StorePaths` — Files owned by the persistence adapter.
+- struct `SubagentSettings` — Validated `[subagents]` settings parsed from `config.toml`.
+- struct `SubagentSupervisor` — Background actor maintaining the reverse-bridge hub and following open remote subagent tasks.
+- struct `Subagents` — Shared coordinator owning the remote subagent store, T3 MCP client, and reverse-bridge broker.
 - struct `SystemClock` — Host wall clock; Log order is assigned independently by the Session.
 - fn `blob_path` — Address a blob without opening the store.
 - fn `development_tool_specs` — The development tools' declarations, available before their handlers exist.
@@ -46,11 +52,73 @@ Native storage, tools and context policies.
 - fn `notepad_tool_specs` — Tool specification of `notepad` for host reservation.
 - fn `notepad_tools` — Construct the `notepad` tool bound to `notepad`.
 - fn `profile_instruction_files` — List the files in this `profiles` directory, each with the profile it would serve.
+- fn `run_bridge_worker` — Run the outbound `taco bridge` loop until `stop` is cancelled.
 - fn `self_status_spec` — The declaration of `self_status`, whose handler belongs to the application.
 - fn `skill_tool_specs` — Declarations of `skill_view` and `skill_manage` for host tool reservation.
 - fn `skill_tools` — Construct the host's `skill_view` and `skill_manage` tools bound to `skills`.
+- fn `subagent_tool_specs` — Tool specifications reserved by the host for remote subagent orchestration.
+- fn `subagent_tools` — Construct the six native subagent orchestration tools bound to `subagents`.
 - const `LIFELINE` — The repair tools that every reply must offer, unless its profile sets `requires_lifeline = false`.
 - const `TABLE_OWNERS` — Configuration ownership for the host components assembled by the application.
+
+## struct `BridgeWorkerConfig`
+
+`src/subagents/bridge.rs`
+
+```rust
+pub struct BridgeWorkerConfig {
+    pub hub_url: String,
+    pub peer: String,
+    pub bridge_token: String,
+    pub target_url: String,
+    pub target_token: Option<String>,
+}
+```
+
+Configuration for running an edge `taco bridge` worker process or task.
+
+- `hub_url` — Base URL of Taco's `[subagents.hub]` (for example `http://[2a09:...]:8080` or `https://...`).
+- `peer` — Peer name matching `[subagents.peers.<name>]` on the Taco hub.
+- `bridge_token` — Shared hub Bearer secret.
+- `target_url` — Local T3 Code base URL (for example `http://127.0.0.1:3773`).
+- `target_token` — Optional Bearer credential injected locally when calling `<target_url>/mcp`.
+
+Implements:
+
+```rust
+impl Clone for BridgeWorkerConfig
+impl Debug for BridgeWorkerConfig
+```
+
+## enum `DelegationMode`
+
+`src/subagents/settings.rs`
+
+```rust
+pub enum DelegationMode {
+    Proactive,
+    Explicit,
+}
+```
+
+Multi-agent delegation policy, modeled after Codex's `MultiAgentMode`.
+
+- `Proactive` — Proactively parallelize independent exploration, implementation, review, or verification
+  work across subagents without waiting for an explicit owner prompt.
+- `Explicit` — Only spawn subagents when the owner or standing instructions explicitly request delegation.
+
+Implements:
+
+```rust
+impl Clone for DelegationMode
+impl Copy for DelegationMode
+impl Debug for DelegationMode
+impl Default for DelegationMode
+impl<'de> Deserialize<'de> for DelegationMode
+impl Eq for DelegationMode
+impl PartialEq for DelegationMode
+impl Serialize for DelegationMode
+```
 
 ## struct `InstructionsContextSource`
 
@@ -62,7 +130,7 @@ pub struct InstructionsContextSource {
 }
 ```
 
-Supplies either the owner instructions (plus active skill summaries) or profile instructions.
+Supplies either the owner instructions (plus active skill summaries and subagent policy) or profile instructions.
 
 ### `InstructionsContextSource::owner`
 
@@ -79,6 +147,14 @@ pub fn owner_with_skills(path: PathBuf, skills: Arc<Skills>) -> Self
 ```
 
 Read the owner instructions and append the progressive-disclosure index of `skills`.
+
+### `InstructionsContextSource::owner_with_skills_and_subagents`
+
+```rust
+pub fn owner_with_skills_and_subagents(path: PathBuf, skills: Arc<Skills>, subagents: Arc<Subagents>) -> Self
+```
+
+Read the owner instructions and append both active skill summaries and `[subagents]` policy.
 
 ### `InstructionsContextSource::profile`
 
@@ -863,6 +939,156 @@ Files owned by the persistence adapter.
 - `blobs` — Content-addressed files the Agent and the owner read by path; removable history.
 - `artifacts` — Retained content-addressed components.
 
+## struct `SubagentSettings`
+
+`src/subagents/settings.rs`
+
+```rust
+pub struct SubagentSettings {
+    pub enabled: bool,
+    pub mode: DelegationMode,
+    pub max_concurrent: usize,
+    pub hub: Option<HubSettings>,
+    pub peers: std::collections::BTreeMap<String, PeerSettings>,
+}
+```
+
+Validated `[subagents]` settings parsed from `config.toml`.
+
+- `enabled` — Whether `[subagents]` was configured and enabled.
+- `mode` — Proactive vs explicit-only delegation policy.
+- `max_concurrent` — Maximum concurrent open remote subagent tasks tracked by the follower.
+- `hub` — Optional reverse-bridge listener configuration.
+- `peers` — Configured remote T3 Code peers keyed by short name.
+
+### `SubagentSettings::from_document`
+
+```rust
+pub fn from_document(document: &Value) -> Result<Self, SettingsError>
+```
+
+Parse and validate `[subagents]` from a configuration document.
+
+Implements:
+
+```rust
+impl Clone for SubagentSettings
+impl Debug for SubagentSettings
+impl Default for SubagentSettings
+impl Eq for SubagentSettings
+impl PartialEq for SubagentSettings
+```
+
+## struct `SubagentSupervisor`
+
+`src/subagents/supervisor.rs`
+
+```rust
+pub struct SubagentSupervisor {
+    /* private fields */
+}
+```
+
+Background actor maintaining the reverse-bridge hub and following open remote subagent tasks.
+
+### `SubagentSupervisor::start`
+
+```rust
+pub fn start(kernel: Arc<Kernel>, subagents: Arc<Subagents>, clock: Arc<dyn Clock>) -> Self
+```
+
+Start supervising `[subagents]` hub listeners and open remote tasks for `kernel`.
+
+### `SubagentSupervisor::hub_local_addr`
+
+```rust
+pub fn hub_local_addr(&self) -> Option<SocketAddr>
+```
+
+Bound address of the reverse-bridge HTTP hub when active (useful when configured as `:0`).
+
+### `SubagentSupervisor::shutdown`
+
+```rust
+pub async fn shutdown(&self) -> Result<(), String>
+```
+
+Stop followers and the bridge hub listener cleanly.
+
+Implements:
+
+```rust
+impl Drop for SubagentSupervisor
+```
+
+## struct `Subagents`
+
+`src/subagents.rs`
+
+```rust
+pub struct Subagents {
+    /* private fields */
+}
+```
+
+Shared coordinator owning the remote subagent store, T3 MCP client, and reverse-bridge broker.
+
+### `Subagents::open`
+
+```rust
+pub async fn open(db_path: PathBuf, registry: Arc<Registry>, clock: Arc<dyn Clock>) -> Result<Arc<Self>, String>
+```
+
+Open `subagents.db` and bind to `registry`.
+
+### `Subagents::store`
+
+```rust
+pub fn store(&self) -> &Arc<SubagentStore>
+```
+
+Durable SQLite task store.
+
+### `Subagents::broker`
+
+```rust
+pub fn broker(&self) -> &Arc<BridgeBroker>
+```
+
+Reverse-bridge broker.
+
+### `Subagents::mcp`
+
+```rust
+pub fn mcp(&self) -> &Arc<T3McpClient>
+```
+
+T3 Code `/mcp` HTTP client.
+
+### `Subagents::notify_supervisor`
+
+```rust
+pub fn notify_supervisor(&self)
+```
+
+Wake the background supervisor immediately after launching, following up, or reconfiguring.
+
+### `Subagents::current_settings`
+
+```rust
+pub fn current_settings(&self) -> Result<Arc<SubagentSettings>, SettingsError>
+```
+
+Read and cache `[subagents]` settings for the current registry view.
+
+### `Subagents::policy_markdown`
+
+```rust
+pub fn policy_markdown(&self) -> Option<String>
+```
+
+Render the dynamic delegation policy and peer roster injected into owner context each Round.
+
 ## struct `SystemClock`
 
 `src/clock.rs`
@@ -985,6 +1211,16 @@ pub async fn profile_instruction_files(directory: &std::path::Path) -> ProfileIn
 
 List the files in this `profiles` directory, each with the profile it would serve.
 
+## fn `run_bridge_worker`
+
+`src/subagents/bridge/worker.rs`
+
+```rust
+pub async fn run_bridge_worker(config: super::BridgeWorkerConfig, stop: tokio_util::sync::CancellationToken) -> Result<(), String>
+```
+
+Run the outbound `taco bridge` loop until `stop` is cancelled.
+
 ## fn `self_status_spec`
 
 `src/development/call.rs`
@@ -1015,6 +1251,26 @@ pub fn skill_tools(skills: std::sync::Arc<super::Skills>) -> Result<Vec<std::syn
 
 Construct the host's `skill_view` and `skill_manage` tools bound to `skills`.
 
+## fn `subagent_tool_specs`
+
+`src/subagents/tools/specs.rs`
+
+```rust
+pub fn subagent_tool_specs() -> Result<Vec<taco_core::ToolSpec>, taco_core::SchemaError>
+```
+
+Tool specifications reserved by the host for remote subagent orchestration.
+
+## fn `subagent_tools`
+
+`src/subagents/tools.rs`
+
+```rust
+pub fn subagent_tools(subagents: std::sync::Arc<super::Subagents>) -> Result<Vec<std::sync::Arc<dyn Tool>>, taco_core::SchemaError>
+```
+
+Construct the six native subagent orchestration tools bound to `subagents`.
+
 ## const `LIFELINE`
 
 `src/tools.rs`
@@ -1033,7 +1289,7 @@ They are the minimum the Agent needs to repair Taco, in safe mode and in ordinar
 `src/lib.rs`
 
 ```rust
-pub const TABLE_OWNERS: [taco_kernel::TableOwner; 4] = _;
+pub const TABLE_OWNERS: [taco_kernel::TableOwner; 5] = _;
 ```
 
 Configuration ownership for the host components assembled by the application.
@@ -4392,6 +4648,613 @@ Implements:
 impl<'a> Serialize for StopCause<'a>
 ```
 
+# module `taco_host::subagents`
+
+`src/subagents.rs`
+
+Proactive multi-agent & cross-machine T3 Code orchestration (`[subagents]`).
+
+Combines `openai/codex`'s proactive delegation lifecycle (`spawn`, `send`, `wait`, `cancel`,
+`<subagent_notification>`) with `pingdotgg/t3code`'s Streamable HTTP `/mcp` (`2025-06-18`)
+orchestration protocol over native IPv6/HTTPS (`t3-mcp`) or an outbound reverse tunnel
+(`t3-bridge` via `taco bridge`).
+
+- module `subagents::bridge` — Outbound reverse bridge between an edge T3 Code machine and Taco's `[subagents.hub]`.
+- module `subagents::mcp` — Streamable HTTP MCP (`2025-06-18`) client compatible with `pingdotgg/t3code` `/mcp`.
+- module `subagents::settings` — Configuration parser and validation for the `[subagents]` table in `config.toml`.
+- module `subagents::store` — Durable SQLite authority tracking remote subagent tasks across turns and restarts.
+- struct `subagents::BridgeBroker` — In-memory rendezvous broker pairing Taco MCP calls with polling `taco bridge` workers.
+- struct `subagents::BridgeRequest` — One MCP HTTP POST queued for an edge `taco bridge` worker.
+- struct `subagents::BridgeResponse` — HTTP response returned by the edge `taco bridge` worker after calling local `/mcp`.
+- struct `subagents::BridgeWorkerConfig` — same as `BridgeWorkerConfig`
+- enum `subagents::DelegationMode` — same as `DelegationMode`
+- struct `subagents::HubSettings` — Optional reverse-bridge HTTP listener hosted by `taco serve` for NAT/localhost edge peers.
+- enum `subagents::McpError` — Errors produced while communicating with a remote T3 Code `/mcp` peer.
+- struct `subagents::NewSubagentTask` — Parameters when recording a newly launched remote subagent task.
+- struct `subagents::PeerSettings` — Validated settings for one named remote T3 Code peer under `[subagents.peers.<name>]`.
+- enum `subagents::PeerTransport` — How Taco reaches a remote T3 Code environment's `/mcp` endpoint.
+- struct `subagents::SenderThread` — Originating Taco Session metadata attached via `T3-Sender-Thread`.
+- struct `subagents::SubagentSettings` — same as `SubagentSettings`
+- struct `subagents::SubagentStore` — SQLite store for remote subagent tasks.
+- struct `subagents::SubagentSupervisor` — same as `SubagentSupervisor`
+- struct `subagents::SubagentTask` — Stored record for one remote T3 Code subagent task.
+- struct `subagents::Subagents` — same as `Subagents`
+- struct `subagents::T3McpClient` — Reusable Streamable HTTP MCP client supporting direct IPv6/HTTPS and reverse-bridge peers.
+- enum `subagents::TaskStatus` — Lifecycle state of a dispatched remote subagent task.
+- fn `subagents::run_bridge_worker` — same as `run_bridge_worker`
+- fn `subagents::subagent_tool_specs` — same as `subagent_tool_specs`
+- fn `subagents::subagent_tools` — same as `subagent_tools`
+- const `subagents::MCP_PROTOCOL_VERSION` — Exact MCP protocol version advertised and required by T3 Code's `/mcp` server.
+- const `subagents::SUBAGENT_CANCEL_TOOL` — Tool name interrupting and cancelling a remote subagent task.
+- const `subagents::SUBAGENT_INSPECT_TOOL` — Tool name inspecting local task records or live remote thread timelines.
+- const `subagents::SUBAGENT_PEERS_TOOL` — Tool name listing configured remote T3 Code peers and optionally probing capabilities/projects.
+- const `subagents::SUBAGENT_SEND_TOOL` — Tool name sending a follow-up or steering message to an existing remote subagent task.
+- const `subagents::SUBAGENT_SPAWN_TOOL` — Tool name launching a new subagent task on a remote T3 Code peer.
+- const `subagents::SUBAGENT_WAIT_TOOL` — Tool name waiting concurrently on one or more remote subagent tasks.
+- const `subagents::TABLE_OWNER` — Owner of the `[subagents]` configuration table.
+
+## struct `subagents::BridgeBroker`
+
+`src/subagents/bridge.rs`
+
+```rust
+pub struct BridgeBroker {
+    /* private fields */
+}
+```
+
+In-memory rendezvous broker pairing Taco MCP calls with polling `taco bridge` workers.
+
+### `subagents::BridgeBroker::new`
+
+```rust
+pub fn new() -> Arc<Self>
+```
+
+Create an empty bridge broker.
+
+### `subagents::BridgeBroker::is_peer_online`
+
+```rust
+pub fn is_peer_online(&self, peer: &str) -> bool
+```
+
+Whether `peer` has polled within the online TTL window.
+
+### `subagents::BridgeBroker::roundtrip`
+
+```rust
+pub async fn roundtrip(&self, peer: &str, headers: BTreeMap<String, String>, body: String, timeout: Duration) -> Result<BridgeResponse, String>
+```
+
+Enqueue one MCP HTTP POST for `peer` and await its bridged response.
+
+### `subagents::BridgeBroker::poll_next`
+
+```rust
+pub async fn poll_next(&self, peer: &str, hold: Duration, stop: &CancellationToken) -> Option<BridgeRequest>
+```
+
+Long-poll the next queued request for `peer`.
+
+### `subagents::BridgeBroker::complete`
+
+```rust
+pub fn complete(&self, peer: Option<&str>, response: BridgeResponse) -> bool
+```
+
+Deliver a worker's HTTP reply back to the waiting caller.
+
+Implements:
+
+```rust
+impl Default for BridgeBroker
+```
+
+## struct `subagents::BridgeRequest`
+
+`src/subagents/bridge.rs`
+
+```rust
+pub struct BridgeRequest {
+    pub request_id: String,
+    pub headers: std::collections::BTreeMap<String, String>,
+    pub body: String,
+}
+```
+
+One MCP HTTP POST queued for an edge `taco bridge` worker.
+
+- `request_id` — Correlation ID matched by `/v1/bridge/reply`.
+- `headers` — Forwarded MCP/T3 headers (excluding the hub's own auth header).
+- `body` — Raw JSON-RPC request body.
+
+Implements:
+
+```rust
+impl Clone for BridgeRequest
+impl Debug for BridgeRequest
+impl<'de> Deserialize<'de> for BridgeRequest
+impl Serialize for BridgeRequest
+```
+
+## struct `subagents::BridgeResponse`
+
+`src/subagents/bridge.rs`
+
+```rust
+pub struct BridgeResponse {
+    pub request_id: String,
+    pub status: u16,
+    pub headers: std::collections::BTreeMap<String, String>,
+    pub body: String,
+}
+```
+
+HTTP response returned by the edge `taco bridge` worker after calling local `/mcp`.
+
+- `request_id` — Correlation ID from the matching `BridgeRequest`.
+- `status` — HTTP status code returned by the local T3 Code `/mcp` endpoint.
+- `headers` — Lowercase response headers (`mcp-session-id`, `content-type`, etc.).
+- `body` — Raw response body text.
+
+Implements:
+
+```rust
+impl Clone for BridgeResponse
+impl Debug for BridgeResponse
+impl<'de> Deserialize<'de> for BridgeResponse
+impl Serialize for BridgeResponse
+```
+
+## struct `subagents::HubSettings`
+
+`src/subagents/settings.rs`
+
+```rust
+pub struct HubSettings {
+    pub listen: std::net::SocketAddr,
+    pub token_env: String,
+}
+```
+
+Optional reverse-bridge HTTP listener hosted by `taco serve` for NAT/localhost edge peers.
+
+- `listen` — Socket address (`[::]:8080`, `0.0.0.0:8080`, or `[::1]:0`) bound by the bridge hub.
+- `token_env` — Environment variable holding the shared Bearer secret presented by `taco bridge` workers.
+
+Implements:
+
+```rust
+impl Clone for HubSettings
+impl Debug for HubSettings
+impl Eq for HubSettings
+impl PartialEq for HubSettings
+```
+
+## enum `subagents::McpError`
+
+`src/subagents/mcp.rs`
+
+```rust
+pub enum McpError {
+    MissingSecret(String),
+    Transport(String),
+    Unauthorized {
+        status: u16,
+        message: String,
+    },
+    RemoteTool(String),
+}
+```
+
+Errors produced while communicating with a remote T3 Code `/mcp` peer.
+
+- `MissingSecret` — Required Bearer secret environment variable is unset on this host.
+- `Transport` — Peer could not be reached or bridge worker is disconnected.
+- `Unauthorized` — Remote T3 Code rejected credentials or narrowed mode limits.
+  - `status` — HTTP status code (`401` or `403`).
+  - `message` — Reason reported by the peer.
+- `RemoteTool` — Tool execution returned an MCP or JSON-RPC failure.
+
+Implements:
+
+```rust
+impl Clone for McpError
+impl Debug for McpError
+impl Display for McpError
+impl Error for McpError
+```
+
+## struct `subagents::NewSubagentTask`
+
+`src/subagents/store.rs`
+
+```rust
+pub struct NewSubagentTask {
+    pub task_id: String,
+    pub parent_session_id: taco_core::SessionId,
+    pub parent_session_name: String,
+    pub peer: String,
+    pub remote_thread_id: String,
+    pub remote_link: Option<String>,
+    pub title: String,
+    pub role: Option<String>,
+}
+```
+
+Parameters when recording a newly launched remote subagent task.
+
+- `task_id` — Taco-assigned ULID.
+- `parent_session_id` — Owning Taco Session ID.
+- `parent_session_name` — Owning Taco Session name.
+- `peer` — Target peer name.
+- `remote_thread_id` — Remote T3 Code `threadId`.
+- `remote_link` — Verbatim `t3-thread://...` link if returned by `t3_thread_launch`.
+- `title` — Short task title.
+- `role` — Optional subagent role.
+
+## struct `subagents::PeerSettings`
+
+`src/subagents/settings.rs`
+
+```rust
+pub struct PeerSettings {
+    pub name: String,
+    pub transport: PeerTransport,
+    pub default_project_id: Option<String>,
+    pub default_provider: Option<String>,
+    pub default_model: Option<String>,
+    pub runtime_mode: String,
+    pub interaction_mode: String,
+}
+```
+
+Validated settings for one named remote T3 Code peer under `[subagents.peers.<name>]`.
+
+- `name` — Short peer identifier used in `subagent_spawn`.
+- `transport` — Direct HTTP(S)/IPv6 or reverse-bridge transport.
+- `default_project_id` — Default T3 Code `projectId` when `subagent_spawn` omits `project_id` and `scratch`.
+- `default_provider` — Default T3 Code `providerInstanceId` for launched threads.
+- `default_model` — Default model ID for launched threads when `model` is omitted.
+- `runtime_mode` — Maximum T3 runtime mode (`T3-Mode-Limit` ceiling) sent on forwarded calls.
+- `interaction_mode` — Maximum T3 interaction mode (`default` or `plan`) sent on forwarded calls.
+
+Implements:
+
+```rust
+impl Clone for PeerSettings
+impl Debug for PeerSettings
+impl Eq for PeerSettings
+impl PartialEq for PeerSettings
+```
+
+## enum `subagents::PeerTransport`
+
+`src/subagents/settings.rs`
+
+```rust
+pub enum PeerTransport {
+    Direct {
+        url: taco_core::BaseUrl,
+        token_env: Option<String>,
+    },
+    Bridge,
+}
+```
+
+How Taco reaches a remote T3 Code environment's `/mcp` endpoint.
+
+- `Direct` — Outbound HTTP/HTTPS directly to `<url>/mcp` (supports bracketed IPv6 literals and DNS).
+  - `url` — Base URL of the remote T3 Code server, such as `http://[2001:db8::1]:3773`.
+  - `token_env` — Optional environment variable holding the remote T3 Code Bearer token.
+- `Bridge` — Reverse tunnel polled outbound by `taco bridge --peer <name>` against `[subagents.hub]`.
+
+Implements:
+
+```rust
+impl Clone for PeerTransport
+impl Debug for PeerTransport
+impl Eq for PeerTransport
+impl PartialEq for PeerTransport
+```
+
+## struct `subagents::SenderThread`
+
+`src/subagents/mcp.rs`
+
+```rust
+pub struct SenderThread {
+    pub session_id: String,
+    pub session_name: String,
+}
+```
+
+Originating Taco Session metadata attached via `T3-Sender-Thread`.
+
+- `session_id` — Taco Session ID.
+- `session_name` — Human-readable Session name.
+
+Implements:
+
+```rust
+impl Clone for SenderThread
+impl Debug for SenderThread
+```
+
+## struct `subagents::SubagentStore`
+
+`src/subagents/store.rs`
+
+```rust
+pub struct SubagentStore {
+    /* private fields */
+}
+```
+
+SQLite store for remote subagent tasks.
+
+### `subagents::SubagentStore::open`
+
+```rust
+pub async fn open(path: PathBuf, clock: Arc<dyn Clock>) -> Result<Arc<Self>, String>
+```
+
+Open or initialize `<home>/.data/subagents.db`.
+
+### `subagents::SubagentStore::insert`
+
+```rust
+pub async fn insert(&self, input: NewSubagentTask) -> Result<SubagentTask, String>
+```
+
+Record a newly launched task in `Running` state.
+
+### `subagents::SubagentStore::get`
+
+```rust
+pub async fn get(&self, task_id: &str) -> Result<Option<SubagentTask>, String>
+```
+
+Read one task by `task_id`.
+
+### `subagents::SubagentStore::list_for_session`
+
+```rust
+pub async fn list_for_session(&self, session_id: SessionId, limit: usize) -> Result<Vec<SubagentTask>, String>
+```
+
+List tasks belonging to `session_id`, newest first.
+
+### `subagents::SubagentStore::list_pending_follow`
+
+```rust
+pub async fn list_pending_follow(&self) -> Result<Vec<SubagentTask>, String>
+```
+
+List open or unnotified tasks that need background follower attention.
+
+### `subagents::SubagentStore::count_running`
+
+```rust
+pub async fn count_running(&self) -> Result<usize, String>
+```
+
+Count currently running tasks across all Sessions.
+
+### `subagents::SubagentStore::mark_followup_running`
+
+```rust
+pub async fn mark_followup_running(&self, task_id: &str) -> Result<Option<SubagentTask>, String>
+```
+
+Re-open a task as `Running` with `run_seq + 1` when `subagent_send` starts follow-up work.
+
+### `subagents::SubagentStore::settle`
+
+```rust
+pub async fn settle(&self, task_id: &str, run_seq: u64, status: TaskStatus, summary: String, remote_link: Option<String>, notified: bool) -> Result<Option<SubagentTask>, String>
+```
+
+Record a terminal status, summary, optional discovered thread link, and notification flag.
+
+### `subagents::SubagentStore::mark_notified`
+
+```rust
+pub async fn mark_notified(&self, task_id: &str, run_seq: u64) -> Result<(), String>
+```
+
+Mark an already-settled task's asynchronous parent Session notice as delivered.
+
+## struct `subagents::SubagentTask`
+
+`src/subagents/store.rs`
+
+```rust
+pub struct SubagentTask {
+    pub task_id: String,
+    pub parent_session_id: taco_core::SessionId,
+    pub parent_session_name: String,
+    pub peer: String,
+    pub remote_thread_id: String,
+    pub remote_link: Option<String>,
+    pub title: String,
+    pub role: Option<String>,
+    pub status: TaskStatus,
+    pub run_seq: u64,
+    pub summary: Option<String>,
+    pub notified: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+```
+
+Stored record for one remote T3 Code subagent task.
+
+- `task_id` — Stable Taco-assigned ULID for `subagent_wait`, `subagent_send`, and `subagent_cancel`.
+- `parent_session_id` — Originating Taco Session ID that owns this task.
+- `parent_session_name` — Originating Taco Session name.
+- `peer` — Peer name under `[subagents.peers.<name>]`.
+- `remote_thread_id` — Remote T3 Code `threadId`.
+- `remote_link` — Verbatim T3 thread `link` (`t3-thread://...`), when reported by the peer.
+- `title` — Concise task title.
+- `role` — Optional role (`research`, `implementation`, `review`, `test`).
+- `status` — Current lifecycle state.
+- `run_seq` — Monotonic sequence incremented on each `subagent_send` follow-up run.
+- `summary` — Final summary or failure reason once settled.
+- `notified` — Whether an asynchronous wakeup notice has been delivered for the current `run_seq`.
+- `created_at` — Creation timestamp (RFC 3339 UTC).
+- `updated_at` — Last status change timestamp (RFC 3339 UTC).
+
+Implements:
+
+```rust
+impl Clone for SubagentTask
+impl Debug for SubagentTask
+impl<'de> Deserialize<'de> for SubagentTask
+impl Serialize for SubagentTask
+```
+
+## struct `subagents::T3McpClient`
+
+`src/subagents/mcp.rs`
+
+```rust
+pub struct T3McpClient {
+    /* private fields */
+}
+```
+
+Reusable Streamable HTTP MCP client supporting direct IPv6/HTTPS and reverse-bridge peers.
+
+### `subagents::T3McpClient::new`
+
+```rust
+pub fn new(broker: Arc<BridgeBroker>) -> Result<Arc<Self>, String>
+```
+
+Build a client backed by `broker` for `t3-bridge` peers and `reqwest` for `t3-mcp` peers.
+
+### `subagents::T3McpClient::call_tool`
+
+```rust
+pub async fn call_tool(&self, peer: &PeerSettings, sender: Option<&SenderThread>, tool: &str, arguments: Value) -> Result<Value, McpError>
+```
+
+Invoke an MCP `tool` with `arguments` on `peer`.
+
+## enum `subagents::TaskStatus`
+
+`src/subagents/store.rs`
+
+```rust
+pub enum TaskStatus {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+```
+
+Lifecycle state of a dispatched remote subagent task.
+
+- `Running` — Active or queued on the remote T3 Code peer.
+- `Completed` — Remote run settled cleanly and final summary was captured.
+- `Failed` — Remote run failed or exceeded follower retry budget.
+- `Cancelled` — Explicitly interrupted via `subagent_cancel`.
+
+Implements:
+
+```rust
+impl Clone for TaskStatus
+impl Copy for TaskStatus
+impl Debug for TaskStatus
+impl<'de> Deserialize<'de> for TaskStatus
+impl Eq for TaskStatus
+impl PartialEq for TaskStatus
+impl Serialize for TaskStatus
+```
+
+## const `subagents::MCP_PROTOCOL_VERSION`
+
+`src/subagents/mcp.rs`
+
+```rust
+pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
+```
+
+Exact MCP protocol version advertised and required by T3 Code's `/mcp` server.
+
+## const `subagents::SUBAGENT_CANCEL_TOOL`
+
+`src/subagents/tools/specs.rs`
+
+```rust
+pub const SUBAGENT_CANCEL_TOOL: &str = "subagent_cancel";
+```
+
+Tool name interrupting and cancelling a remote subagent task.
+
+## const `subagents::SUBAGENT_INSPECT_TOOL`
+
+`src/subagents/tools/specs.rs`
+
+```rust
+pub const SUBAGENT_INSPECT_TOOL: &str = "subagent_inspect";
+```
+
+Tool name inspecting local task records or live remote thread timelines.
+
+## const `subagents::SUBAGENT_PEERS_TOOL`
+
+`src/subagents/tools/specs.rs`
+
+```rust
+pub const SUBAGENT_PEERS_TOOL: &str = "subagent_peers";
+```
+
+Tool name listing configured remote T3 Code peers and optionally probing capabilities/projects.
+
+## const `subagents::SUBAGENT_SEND_TOOL`
+
+`src/subagents/tools/specs.rs`
+
+```rust
+pub const SUBAGENT_SEND_TOOL: &str = "subagent_send";
+```
+
+Tool name sending a follow-up or steering message to an existing remote subagent task.
+
+## const `subagents::SUBAGENT_SPAWN_TOOL`
+
+`src/subagents/tools/specs.rs`
+
+```rust
+pub const SUBAGENT_SPAWN_TOOL: &str = "subagent_spawn";
+```
+
+Tool name launching a new subagent task on a remote T3 Code peer.
+
+## const `subagents::SUBAGENT_WAIT_TOOL`
+
+`src/subagents/tools/specs.rs`
+
+```rust
+pub const SUBAGENT_WAIT_TOOL: &str = "subagent_wait";
+```
+
+Tool name waiting concurrently on one or more remote subagent tasks.
+
+## const `subagents::TABLE_OWNER`
+
+`src/subagents/settings.rs`
+
+```rust
+pub const TABLE_OWNER: taco_kernel::TableOwner = _;
+```
+
+Owner of the `[subagents]` configuration table.
+
 # module `taco_host::development::tree`
 
 `src/development/tree.rs`
@@ -4542,3 +5405,69 @@ impl Eq for WriteConflict
 impl PartialEq for WriteConflict
 impl Serialize for WriteConflict
 ```
+
+# module `taco_host::subagents::bridge`
+
+`src/subagents/bridge.rs`
+
+Outbound reverse bridge between an edge T3 Code machine and Taco's `[subagents.hub]`.
+
+Lets a T3 Code instance bound strictly to `127.0.0.1:3773` (or behind NAT without inbound IPv4)
+dial outbound over IPv6 or HTTPS to Taco, long-polling MCP JSON-RPC requests without exposing
+local ports or transmitting its local T3 Bearer token off the edge machine.
+
+- struct `subagents::bridge::BridgeBroker` — same as `subagents::BridgeBroker`
+- struct `subagents::bridge::BridgeRequest` — same as `subagents::BridgeRequest`
+- struct `subagents::bridge::BridgeResponse` — same as `subagents::BridgeResponse`
+- struct `subagents::bridge::BridgeWorkerConfig` — same as `BridgeWorkerConfig`
+- fn `subagents::bridge::run_bridge_worker` — same as `run_bridge_worker`
+- fn `subagents::bridge::start_hub_listener` — Bind and serve the HTTP/1.1 reverse-bridge hub until `stop` is cancelled.
+
+## fn `subagents::bridge::start_hub_listener`
+
+`src/subagents/bridge.rs`
+
+```rust
+pub async fn start_hub_listener(listen: std::net::SocketAddr, token: String, broker: std::sync::Arc<BridgeBroker>, stop: tokio_util::sync::CancellationToken) -> io::Result<(std::net::SocketAddr, tokio::task::JoinHandle<()>)>
+```
+
+Bind and serve the HTTP/1.1 reverse-bridge hub until `stop` is cancelled.
+
+# module `taco_host::subagents::mcp`
+
+`src/subagents/mcp.rs`
+
+Streamable HTTP MCP (`2025-06-18`) client compatible with `pingdotgg/t3code` `/mcp`.
+
+Mirrors `PeerMcpClient.ts` in T3 Code: opens and caches an `mcp-session-id` per peer,
+forwards `T3-Mode-Limit` and `T3-Sender-Thread`, automatically re-handshakes when a restarted
+peer returns `HTTP 404`, and decodes both `application/json` and SSE `text/event-stream` frames.
+
+- enum `subagents::mcp::McpError` — same as `subagents::McpError`
+- struct `subagents::mcp::SenderThread` — same as `subagents::SenderThread`
+- struct `subagents::mcp::T3McpClient` — same as `subagents::T3McpClient`
+- const `subagents::mcp::MCP_PROTOCOL_VERSION` — same as `subagents::MCP_PROTOCOL_VERSION`
+
+# module `taco_host::subagents::settings`
+
+`src/subagents/settings.rs`
+
+Configuration parser and validation for the `[subagents]` table in `config.toml`.
+
+- enum `subagents::settings::DelegationMode` — same as `DelegationMode`
+- struct `subagents::settings::HubSettings` — same as `subagents::HubSettings`
+- struct `subagents::settings::PeerSettings` — same as `subagents::PeerSettings`
+- enum `subagents::settings::PeerTransport` — same as `subagents::PeerTransport`
+- struct `subagents::settings::SubagentSettings` — same as `SubagentSettings`
+- const `subagents::settings::TABLE_OWNER` — same as `subagents::TABLE_OWNER`
+
+# module `taco_host::subagents::store`
+
+`src/subagents/store.rs`
+
+Durable SQLite authority tracking remote subagent tasks across turns and restarts.
+
+- struct `subagents::store::NewSubagentTask` — same as `subagents::NewSubagentTask`
+- struct `subagents::store::SubagentStore` — same as `subagents::SubagentStore`
+- struct `subagents::store::SubagentTask` — same as `subagents::SubagentTask`
+- enum `subagents::store::TaskStatus` — same as `subagents::TaskStatus`
