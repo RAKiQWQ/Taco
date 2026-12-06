@@ -1,6 +1,5 @@
 mod check;
 mod config;
-mod enco;
 mod grade;
 mod home;
 mod judge;
@@ -15,6 +14,7 @@ mod server;
 mod snapshot;
 mod source;
 mod stats;
+mod taco;
 mod task;
 mod trial;
 
@@ -24,7 +24,7 @@ use std::{num::NonZeroUsize, path::PathBuf, process::ExitCode};
 use tokio::signal::unix::{SignalKind, signal};
 
 #[derive(Parser)]
-#[command(version, about = "Evaluate Enco through its command-line interface")]
+#[command(version, about = "Evaluate Taco through its command-line interface")]
 struct Cli {
     #[command(subcommand)]
     command: Command,

@@ -11,7 +11,7 @@ fn messages_keep_native_text_commands_addressing_threads_and_attachments() -> Re
     assert_eq!(inbound.realm.as_deref(), Some("guild"));
     assert_eq!(
         inbound.conversation_name,
-        Some(enco_sdk::channel::ConversationName::Fetch(
+        Some(taco_sdk::channel::ConversationName::Fetch(
             "channel:thread".into()
         ))
     );
@@ -197,7 +197,7 @@ fn native_commands_and_buttons_defer_ephemerally_then_answer() -> Result<(), Str
         assert_eq!(inbound.realm.as_deref(), Some("guild"));
         assert_eq!(
             inbound.conversation_name,
-            Some(enco_sdk::channel::ConversationName::Fetch(
+            Some(taco_sdk::channel::ConversationName::Fetch(
                 "channel:conversation".into()
             ))
         );

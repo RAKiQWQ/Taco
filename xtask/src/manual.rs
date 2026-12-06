@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use cargo_metadata::{Metadata, Package};
-use enco_manual::Rule;
 use std::{fs, path::PathBuf, process::Command};
+use taco_manual::Rule;
 
 /// rustdoc JSON is unstable, so `RUSTC_BOOTSTRAP` unlocks it on the pinned toolchain. Builds with
 /// and without that variable recompile each other's dependencies, so they keep their own directory.
@@ -25,7 +25,7 @@ pub fn generate(metadata: &[Metadata], check: bool) -> Result<()> {
             .join(doc)
             .join(format!("{}.json", package.name.replace('-', "_")));
         let krate =
-            enco_manual::read(&fs::read(&json).with_context(|| json.display().to_string())?)
+            taco_manual::read(&fs::read(&json).with_context(|| json.display().to_string())?)
                 .with_context(|| json.display().to_string())?;
         let directory = package
             .manifest_path
@@ -41,7 +41,7 @@ pub fn generate(metadata: &[Metadata], check: bool) -> Result<()> {
             .strip_prefix(&host.workspace_root)
             .map(|path| path.join(""))
             .unwrap_or_default();
-        for problem in enco_manual::problems(&krate) {
+        for problem in taco_manual::problems(&krate) {
             // The SDK's generated bindings take their docs from the WIT, which the contract gate checks.
             if problem.rule == Rule::Waiver && package.id == sdk.id && problem.item == "bindings" {
                 continue;
@@ -54,7 +54,7 @@ pub fn generate(metadata: &[Metadata], check: bool) -> Result<()> {
                 problem.message
             ));
         }
-        let text = enco_manual::api(&krate, &sources);
+        let text = taco_manual::api(&krate, &sources);
         let file = directory.join("API.md");
         if check {
             if fs::read_to_string(&file).unwrap_or_default() != text {
@@ -120,7 +120,7 @@ fn rustdoc<'a>(
         .args(["doc", "--no-deps", "--lib", "--manifest-path", manifest])
         .args(["--target-dir", TARGET_DIR])
         .env("RUSTC_BOOTSTRAP", "1")
-        .env("RUSTDOCFLAGS", enco_manual::RUSTDOCFLAGS);
+        .env("RUSTDOCFLAGS", taco_manual::RUSTDOCFLAGS);
     if let Some(target) = target {
         command.args(["--target", target]);
     }

@@ -1,6 +1,5 @@
 use crate::{
     config::{Config, Model},
-    enco::{Binary, Enco},
     grade::Grading,
     home::Home,
     judge,
@@ -11,6 +10,7 @@ use crate::{
     server::{Servers, reply},
     snapshot::{self, Snapshot},
     source::PreparedSource,
+    taco::{Binary, Taco},
     task::Task,
 };
 use anyhow::Result;
@@ -180,20 +180,20 @@ async fn execute(
     deadline: Instant,
     forbidden: &[&Path],
 ) -> (Execution, Snapshot) {
-    let mut enco = match Enco::start(home, log) {
-        Ok(enco) => enco,
+    let mut taco = match Taco::start(home, log) {
+        Ok(taco) => taco,
         Err(error) => return (Execution::failed(error), Snapshot::default()),
     };
-    let driven = match enco.ready(deadline).await {
-        Ok(()) => inputs(&enco, task, deadline).await,
+    let driven = match taco.ready(deadline).await {
+        Ok(()) => inputs(&taco, task, deadline).await,
         Err(error) => Err(error),
     };
     let mut execution = match driven {
         Ok(()) => Execution::Completed,
         Err(error) => Execution::failed(error),
     };
-    let exported = snapshot::export(&enco, directory, forbidden).await;
-    let stopped = enco.stop().await;
+    let exported = snapshot::export(&taco, directory, forbidden).await;
+    let stopped = taco.stop().await;
     let snapshot = match exported {
         Ok(snapshot) => snapshot,
         Err(error) => {
@@ -213,15 +213,15 @@ async fn execute(
     (execution, snapshot)
 }
 
-async fn inputs(enco: &Enco, task: &Task, deadline: Instant) -> Result<()> {
+async fn inputs(taco: &Taco, task: &Task, deadline: Instant) -> Result<()> {
     let sent = async {
         for input in &task.definition.input {
-            enco.send(&input.session, &input.text, deadline).await?;
+            taco.send(&input.session, &input.text, deadline).await?;
         }
         Ok(())
     }
     .await;
-    let idle = enco.idle(deadline).await;
+    let idle = taco.idle(deadline).await;
     sent.and(idle)
 }
 
@@ -250,7 +250,7 @@ impl Services {
             Some(model) => model.clone(),
             None => {
                 let address = null_model(&mut self.servers).await?;
-                let host = "model.enco.test";
+                let host = "model.taco.test";
                 routes.insert(host.into(), address);
                 null_configuration(host)?
             }

@@ -29,7 +29,7 @@ ignore = "0.4.33"
 [dev-dependencies]
 wiremock = "0.6.5"
 
-# Each run hashes the debug enco binary, which exceeds 100 MiB.
+# Each run hashes the debug taco binary, which exceeds 100 MiB.
 [profile.dev.package.blake3]
 opt-level = 3
 

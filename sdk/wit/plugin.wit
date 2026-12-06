@@ -1,6 +1,6 @@
-/// Enco plugin contract. Plugins interact with the host only through it: each exports the
+/// Taco plugin contract. Plugins interact with the host only through it: each exports the
 /// interfaces of its world, and only a tool plugin imports `host`.
-package enco:plugin@0.18.0;
+package taco:plugin@0.18.0;
 
 /// Canonical data exchanged between the host and plugins.
 interface types {
@@ -153,7 +153,7 @@ interface types {
 
     /// Why part of a message is kept only as a description.
     variant unviewable-reason {
-        /// It is not a file Enco can keep, such as a location or a poll.
+        /// It is not a file Taco can keep, such as a location or a poll.
         unsupported,
         /// It could not be retrieved, for this reason.
         unavailable(string),
@@ -228,7 +228,7 @@ interface types {
     /// `url` is a path starting with `/`, which the host joins to that service's base URL. A
     /// channel's may also be an absolute URL on the base URL's origin or on one of its `origins`.
     ///
-    /// Without a `user-agent` header, the host sends `Enco/<version>`. Running out of either time
+    /// Without a `user-agent` header, the host sends `Taco/<version>`. Running out of either time
     /// limit is a timeout.
     record http-request {
         /// The method, such as `GET` or `POST`.
@@ -757,7 +757,7 @@ interface composer {
 
     /// A tool call that a reply proposed.
     record call {
-        /// Enco's ID for the call, which its result repeats.
+        /// Taco's ID for the call, which its result repeats.
         id: string,
         /// The tool called.
         name: string,
@@ -816,7 +816,7 @@ interface composer {
 
     /// Who produced an input.
     variant event-source {
-        /// The owner, through Enco's own interface.
+        /// The owner, through Taco's own interface.
         cli,
         /// Someone in a channel conversation.
         channel(channel-source),
@@ -875,6 +875,22 @@ interface composer {
         text: string,
     }
 
+    /// Purpose of an autonomous idle wake-up.
+    enum pulse-kind {
+        /// Review open watch items, commitments and notepad state.
+        check,
+        /// Consolidate durable memories, reusable skills and stale notes.
+        curate,
+    }
+
+    /// An autonomous background wake-up delivered while the Session is idle.
+    record pulse {
+        /// Which background maintenance cycle triggered this input.
+        kind: pulse-kind,
+        /// Instructions and current notepad summary for this cycle.
+        text: string,
+    }
+
     /// Code a plugin runs, named the way the owner and the Agent name it.
     variant plugin-code {
         /// The code and settings this registration brought, by its number.
@@ -903,6 +919,8 @@ interface composer {
         user-message(user-message),
         /// A scheduled reminder.
         reminder(reminder),
+        /// An autonomous background wake-up while the Session was idle.
+        pulse(pulse),
         /// A notice of an automatic rollback.
         plugin-rolled-back(rollback),
         /// The owner went back in the conversation: to the message at this Log position, or to
@@ -1140,7 +1158,7 @@ interface composer {
         /// Its layout is part of this contract: `config.toml`; the standing instructions,
         /// `AGENTS.md` for the owner and `profiles/<name>.md` for each profile; `plugins/<name>/`,
         /// `sdk/`, `manual/`, and `workspace/`, the working directory of a new Session. `.data/` is
-        /// Enco's own store and not part of it.
+        /// Taco's own store and not part of it.
         home: string,
         /// The conversation as it stands, which a plan may refer to.
         ///
@@ -1295,7 +1313,7 @@ interface channel {
     use types.{datetime, failure, http-request, http-response, json, quote-kind, run-end, unviewable};
 
     /// A WebSocket the host opens and keeps until the mapper asks to reconnect or the connection
-    /// stops; its opening request carries the `user-agent` `Enco/<version>`.
+    /// stops; its opening request carries the `user-agent` `Taco/<version>`.
     record socket {
         /// Where to open the socket: a path on the base URL, or an absolute `ws` or `wss` URL.
         ///

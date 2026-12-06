@@ -1,5 +1,5 @@
 use super::*;
-use enco_sdk::types::QuoteKind;
+use taco_sdk::types::QuoteKind;
 
 #[test]
 fn replies_translate_mentions_emoji_and_quoted_images() -> Result<(), String> {

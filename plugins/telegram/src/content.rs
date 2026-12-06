@@ -1,12 +1,12 @@
 //! Telegram text, attachments, replies and forwards; a part that breaks Telegram's rules becomes
 //! unviewable and the rest of the message stays.
 use crate::incoming::{User, root_title};
-use enco_sdk::channel::{
-    Attachment, AttachmentKind, Content, Quote, Quoted, QuotedMessage, decode_part, invalid_part,
-};
-use enco_sdk::types::{Datetime, QuoteKind, Unviewable, UnviewableReason};
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use taco_sdk::channel::{
+    Attachment, AttachmentKind, Content, Quote, Quoted, QuotedMessage, decode_part, invalid_part,
+};
+use taco_sdk::types::{Datetime, QuoteKind, Unviewable, UnviewableReason};
 
 const PROTOCOL: &str = "Telegram";
 

@@ -3,8 +3,8 @@ use crate::{
     channel::{HttpRequest, Outgoing},
     wire,
 };
-use enco_sdk::channel::{ActivityUpdate, CANCEL_LABEL, FormPart, multipart};
 use serde_json::{Value, json};
+use taco_sdk::channel::{ActivityUpdate, CANCEL_LABEL, FormPart, multipart};
 
 const TEXT_LIMIT: usize = 4000;
 const COMPONENTS_V2: u32 = 1 << 15;

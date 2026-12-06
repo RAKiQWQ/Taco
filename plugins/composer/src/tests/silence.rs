@@ -26,12 +26,20 @@ fn only_noninteractive_inputs_offer_silence_when_the_tool_is_available() {
             false,
         ),
         (
+            EventSource::Scheduler,
+            EventBody::Pulse(Pulse {
+                kind: PulseKind::Check,
+                text: "background pulse".into(),
+            }),
+            false,
+        ),
+        (
             EventSource::Registry,
             EventBody::PluginRolledBack(Rollback {
                 plugin: "fixture".into(),
                 failed: 2,
                 replacement: Some(PluginCode::Registration(1)),
-                failure: enco_sdk::protocol::failure("plugin.trap", "probe trapped", false),
+                failure: taco_sdk::protocol::failure("plugin.trap", "probe trapped", false),
                 text: "rolled back".into(),
             }),
             false,
@@ -60,6 +68,7 @@ fn only_noninteractive_inputs_offer_silence_when_the_tool_is_available() {
             event.interactive = *interactive;
             item.message.parts = match body {
                 EventBody::Reminder(reminder) => vec![Part::Text(reminder.text.clone())],
+                EventBody::Pulse(pulse) => vec![Part::Text(pulse.text.clone())],
                 EventBody::PluginRolledBack(rollback) => {
                     vec![Part::Text(rollback.text.clone())]
                 }

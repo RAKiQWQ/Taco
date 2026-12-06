@@ -1,15 +1,15 @@
 //! Discord HTTP requests and response evidence at the protocol boundary.
 use crate::channel::{Fault, HttpRequest, HttpResponse};
-use enco_sdk::types::Failure;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use taco_sdk::types::Failure;
 
 /// The time limit of every request but an upload.
 const REQUEST_TIMEOUT_MS: u32 = 30_000;
 /// The `User-Agent` Discord asks of HTTP API clients, `DiscordBot ($url, $versionNumber)`; a
 /// request without one may be blocked.
 const USER_AGENT: &str = concat!(
-    "DiscordBot (https://github.com/Darkatse/Enco, ",
+    "DiscordBot (https://github.com/Darkatse/Taco, ",
     env!("CARGO_PKG_VERSION"),
     ")"
 );

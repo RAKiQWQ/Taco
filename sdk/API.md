@@ -1,5 +1,5 @@
 <!-- Generated from rustdoc by `cargo xtask docs`. Do not edit. -->
-# crate `enco_sdk`
+# crate `taco_sdk`
 
 `src/lib.rs`
 
@@ -41,7 +41,7 @@ macro_rules! export {
 Export `$implementation` as the plugin for one world: `completion`, `provider` (completion and
 embedding), `decision`, `tools`, `composer` or `channel`.
 
-Call it in a crate in `plugins/<name>` that depends on this SDK as `enco_sdk`. It defines a
+Call it in a crate in `plugins/<name>` that depends on this SDK as `taco_sdk`. It defines a
 `bindings` module beside the call, whose `exports` hold the `Guest` traits to implement; the
 WIT is read from `../../sdk/wit`. The traits take the SDK's own types where it has helpers for
 them, such as `protocol::Request`, `channel::Action` and `channel::CommandKind`; name
@@ -99,7 +99,7 @@ pub fn source_hash(text: &str) -> String
 
 The lowercase BLAKE3 digest of source text before the composer formats it.
 
-# module `enco_sdk::bindings`
+# module `taco_sdk::bindings`
 
 `src/lib.rs`
 
@@ -108,10 +108,10 @@ Types and host functions generated from the WIT.
 Plugins built with `export!` use these same types, so values pass between a plugin and
 `protocol` or `channel` as they are.
 
-- module `bindings::enco` — (no summary)
 - module `bindings::exports` — (no summary)
+- module `bindings::taco` — (no summary)
 
-# module `enco_sdk::channel`
+# module `taco_sdk::channel`
 
 `src/channel.rs`
 
@@ -770,7 +770,7 @@ pub const CANCEL_LABEL: &str = "Cancel";
 
 The label of the activity card's button that cancels the Run.
 
-# module `enco_sdk::protocol`
+# module `taco_sdk::protocol`
 
 `src/protocol.rs`
 
@@ -1183,7 +1183,7 @@ pub const EMBEDDING_TIMEOUT_MS: u32 = 30_000;
 
 How long an embedding request may take, in milliseconds.
 
-# module `enco_sdk::host`
+# module `taco_sdk::host`
 
 `src/lib.rs`
 
@@ -1326,7 +1326,7 @@ Write a diagnostic to the host log.
 `src/lib.rs`
 
 ```rust
-pub type HttpRequest = super::super::super::enco::plugin::types::HttpRequest;
+pub type HttpRequest = super::super::super::taco::plugin::types::HttpRequest;
 ```
 
 ## type `host::HttpResponse`
@@ -1334,7 +1334,7 @@ pub type HttpRequest = super::super::super::enco::plugin::types::HttpRequest;
 `src/lib.rs`
 
 ```rust
-pub type HttpResponse = super::super::super::enco::plugin::types::HttpResponse;
+pub type HttpResponse = super::super::super::taco::plugin::types::HttpResponse;
 ```
 
 ## type `host::Json`
@@ -1342,10 +1342,10 @@ pub type HttpResponse = super::super::super::enco::plugin::types::HttpResponse;
 `src/lib.rs`
 
 ```rust
-pub type Json = super::super::super::enco::plugin::types::Json;
+pub type Json = super::super::super::taco::plugin::types::Json;
 ```
 
-# module `enco_sdk::types`
+# module `taco_sdk::types`
 
 `src/lib.rs`
 
@@ -1508,7 +1508,7 @@ For `host.http`, `url` is an absolute URL. A mapper's request goes to the servic
 `url` is a path starting with `/`, which the host joins to that service's base URL. A
 channel's may also be an absolute URL on the base URL's origin or on one of its `origins`.
 
-Without a `user-agent` header, the host sends `Enco/<version>`. Running out of either time
+Without a `user-agent` header, the host sends `Taco/<version>`. Running out of either time
 limit is a timeout.
 
 - `method` — The method, such as `GET` or `POST`.
@@ -1994,7 +1994,7 @@ pub enum UnviewableReason {
 
 Why part of a message is kept only as a description.
 
-- `Unsupported` — It is not a file Enco can keep, such as a location or a poll.
+- `Unsupported` — It is not a file Taco can keep, such as a location or a poll.
 - `Unavailable` — It could not be retrieved, for this reason.
 
 Implements:
@@ -2042,19 +2042,19 @@ pub type Json = String;
 
 A JSON document encoded as UTF-8 text.
 
-# module `enco_sdk::bindings::enco`
+# module `taco_sdk::bindings::exports`
 
 `src/lib.rs`
 
-- module `bindings::enco::plugin` — (no summary)
+- module `bindings::exports::taco` — (no summary)
 
-# module `enco_sdk::bindings::exports`
+# module `taco_sdk::bindings::taco`
 
 `src/lib.rs`
 
-- module `bindings::exports::enco` — (no summary)
+- module `bindings::taco::plugin` — (no summary)
 
-# module `enco_sdk::protocol::chat`
+# module `taco_sdk::protocol::chat`
 
 `src/protocol/chat.rs`
 
@@ -2122,7 +2122,7 @@ The request that embeds each input through the `embeddings` endpoint.
 It times out after 30 seconds. `settings.options` may add fields, but not replace `model`,
 `input` or `encoding_format`.
 
-# module `enco_sdk::protocol::stream`
+# module `taco_sdk::protocol::stream`
 
 `src/protocol/stream.rs`
 
@@ -2234,7 +2234,7 @@ pub fn streaming(options: &str) -> Result<(bool, String), types::Failure>
 
 Whether the caller's options ask for a stream, and the options without `stream`.
 
-`stream` is Enco's own option, not a field of the request: `true` unless the owner wrote
+`stream` is Taco's own option, not a field of the request: `true` unless the owner wrote
 `false`; anything else is `provider.bad_request`.
 
 ## const `protocol::stream::STREAM_IDLE_TIMEOUT_MS`
@@ -2263,28 +2263,28 @@ How long a streamed completion may take in all, in milliseconds.
 Thirty minutes: while bytes keep coming the reply is progressing, and 32k tokens at 20 a
 second take 27 minutes.
 
-# module `enco_sdk::bindings::enco::plugin`
+# module `taco_sdk::bindings::exports::taco`
 
 `src/lib.rs`
 
-- module `bindings::enco::plugin::host` — same as `host`
-- module `bindings::enco::plugin::types` — same as `types`
+- module `bindings::exports::taco::plugin` — (no summary)
 
-# module `enco_sdk::bindings::exports::enco`
-
-`src/lib.rs`
-
-- module `bindings::exports::enco::plugin` — (no summary)
-
-# module `enco_sdk::bindings::exports::enco::plugin`
+# module `taco_sdk::bindings::taco::plugin`
 
 `src/lib.rs`
 
-- module `bindings::exports::enco::plugin::channel` — Translates a messaging protocol as a pure state machine; the host owns connections, timers and credentials.
-- module `bindings::exports::enco::plugin::completion` — Adapts canonical requests to a model service protocol, as a pure mapper.
-- module `bindings::exports::enco::plugin::lifecycle` — Describes and checks the component without assigning its registry identity.
+- module `bindings::taco::plugin::host` — same as `host`
+- module `bindings::taco::plugin::types` — same as `types`
 
-# module `enco_sdk::bindings::exports::enco::plugin::channel`
+# module `taco_sdk::bindings::exports::taco::plugin`
+
+`src/lib.rs`
+
+- module `bindings::exports::taco::plugin::channel` — Translates a messaging protocol as a pure state machine; the host owns connections, timers and credentials.
+- module `bindings::exports::taco::plugin::completion` — Adapts canonical requests to a model service protocol, as a pure mapper.
+- module `bindings::exports::taco::plugin::lifecycle` — Describes and checks the component without assigning its registry identity.
+
+# module `taco_sdk::bindings::exports::taco::plugin::channel`
 
 `src/lib.rs`
 
@@ -2292,43 +2292,43 @@ Translates a messaging protocol as a pure state machine; the host owns connectio
 
 The host records each external input before handing it over, and carries out what the mapper asks.
 
-- enum `bindings::exports::enco::plugin::channel::Action` — same as `channel::Action`
-- struct `bindings::exports::enco::plugin::channel::ActivityEpilogue` — same as `channel::ActivityEpilogue`
-- enum `bindings::exports::enco::plugin::channel::ActivityUpdate` — same as `channel::ActivityUpdate`
-- struct `bindings::exports::enco::plugin::channel::ActivityView` — same as `channel::ActivityView`
-- enum `bindings::exports::enco::plugin::channel::Arrival` — Something that reached the mapper through the host.
-- struct `bindings::exports::enco::plugin::channel::Attachment` — same as `channel::Attachment`
-- struct `bindings::exports::enco::plugin::channel::Closure` — How a socket ended.
-- struct `bindings::exports::enco::plugin::channel::Command` — A command the host understands, as it should appear in the protocol's menus.
-- enum `bindings::exports::enco::plugin::channel::CommandKind` — same as `channel::CommandKind`
-- struct `bindings::exports::enco::plugin::channel::Content` — same as `channel::Content`
-- enum `bindings::exports::enco::plugin::channel::ConversationName` — same as `channel::ConversationName`
-- struct `bindings::exports::enco::plugin::channel::Fault` — What a protocol answer means for the host's settlement and retries.
-- enum `bindings::exports::enco::plugin::channel::FetchStep` — The next step of fetching the content a locator names.
-- struct `bindings::exports::enco::plugin::channel::FileData` — File bytes for one outgoing message.
-- struct `bindings::exports::enco::plugin::channel::Identity` — The account a connection reaches.
-- struct `bindings::exports::enco::plugin::channel::Inbound` — A message that arrived, as the protocol describes it.
-- struct `bindings::exports::enco::plugin::channel::Outgoing` — Markdown text with at most one file to send.
-- struct `bindings::exports::enco::plugin::channel::PacingGap` — The time the host leaves before each message it sends through one connection.
-- struct `bindings::exports::enco::plugin::channel::Quote` — same as `channel::Quote`
-- enum `bindings::exports::enco::plugin::channel::Quoted` — same as `channel::Quoted`
-- struct `bindings::exports::enco::plugin::channel::QuotedMessage` — same as `channel::QuotedMessage`
-- enum `bindings::exports::enco::plugin::channel::ReadStep` — How the host reads the protocol next.
-- struct `bindings::exports::enco::plugin::channel::Reading` — What the mapper asks of the host after one arrival.
-- struct `bindings::exports::enco::plugin::channel::Socket` — A WebSocket the host opens and keeps until the mapper asks to reconnect or the connection stops; its opening request carries the `user-agent` `Enco/<version>`.
-- struct `bindings::exports::enco::plugin::channel::ToolActivity` — same as `channel::ToolActivity`
-- enum `bindings::exports::enco::plugin::channel::ToolState` — same as `channel::ToolState`
-- trait `bindings::exports::enco::plugin::channel::Guest` — (no summary)
-- type `bindings::exports::enco::plugin::channel::Datetime` — (no summary)
-- type `bindings::exports::enco::plugin::channel::Failure` — (no summary)
-- type `bindings::exports::enco::plugin::channel::HttpRequest` — (no summary)
-- type `bindings::exports::enco::plugin::channel::HttpResponse` — (no summary)
-- type `bindings::exports::enco::plugin::channel::Json` — (no summary)
-- type `bindings::exports::enco::plugin::channel::QuoteKind` — (no summary)
-- type `bindings::exports::enco::plugin::channel::RunEnd` — (no summary)
-- type `bindings::exports::enco::plugin::channel::Unviewable` — (no summary)
+- enum `bindings::exports::taco::plugin::channel::Action` — same as `channel::Action`
+- struct `bindings::exports::taco::plugin::channel::ActivityEpilogue` — same as `channel::ActivityEpilogue`
+- enum `bindings::exports::taco::plugin::channel::ActivityUpdate` — same as `channel::ActivityUpdate`
+- struct `bindings::exports::taco::plugin::channel::ActivityView` — same as `channel::ActivityView`
+- enum `bindings::exports::taco::plugin::channel::Arrival` — Something that reached the mapper through the host.
+- struct `bindings::exports::taco::plugin::channel::Attachment` — same as `channel::Attachment`
+- struct `bindings::exports::taco::plugin::channel::Closure` — How a socket ended.
+- struct `bindings::exports::taco::plugin::channel::Command` — A command the host understands, as it should appear in the protocol's menus.
+- enum `bindings::exports::taco::plugin::channel::CommandKind` — same as `channel::CommandKind`
+- struct `bindings::exports::taco::plugin::channel::Content` — same as `channel::Content`
+- enum `bindings::exports::taco::plugin::channel::ConversationName` — same as `channel::ConversationName`
+- struct `bindings::exports::taco::plugin::channel::Fault` — What a protocol answer means for the host's settlement and retries.
+- enum `bindings::exports::taco::plugin::channel::FetchStep` — The next step of fetching the content a locator names.
+- struct `bindings::exports::taco::plugin::channel::FileData` — File bytes for one outgoing message.
+- struct `bindings::exports::taco::plugin::channel::Identity` — The account a connection reaches.
+- struct `bindings::exports::taco::plugin::channel::Inbound` — A message that arrived, as the protocol describes it.
+- struct `bindings::exports::taco::plugin::channel::Outgoing` — Markdown text with at most one file to send.
+- struct `bindings::exports::taco::plugin::channel::PacingGap` — The time the host leaves before each message it sends through one connection.
+- struct `bindings::exports::taco::plugin::channel::Quote` — same as `channel::Quote`
+- enum `bindings::exports::taco::plugin::channel::Quoted` — same as `channel::Quoted`
+- struct `bindings::exports::taco::plugin::channel::QuotedMessage` — same as `channel::QuotedMessage`
+- enum `bindings::exports::taco::plugin::channel::ReadStep` — How the host reads the protocol next.
+- struct `bindings::exports::taco::plugin::channel::Reading` — What the mapper asks of the host after one arrival.
+- struct `bindings::exports::taco::plugin::channel::Socket` — A WebSocket the host opens and keeps until the mapper asks to reconnect or the connection stops; its opening request carries the `user-agent` `Taco/<version>`.
+- struct `bindings::exports::taco::plugin::channel::ToolActivity` — same as `channel::ToolActivity`
+- enum `bindings::exports::taco::plugin::channel::ToolState` — same as `channel::ToolState`
+- trait `bindings::exports::taco::plugin::channel::Guest` — (no summary)
+- type `bindings::exports::taco::plugin::channel::Datetime` — (no summary)
+- type `bindings::exports::taco::plugin::channel::Failure` — (no summary)
+- type `bindings::exports::taco::plugin::channel::HttpRequest` — (no summary)
+- type `bindings::exports::taco::plugin::channel::HttpResponse` — (no summary)
+- type `bindings::exports::taco::plugin::channel::Json` — (no summary)
+- type `bindings::exports::taco::plugin::channel::QuoteKind` — (no summary)
+- type `bindings::exports::taco::plugin::channel::RunEnd` — (no summary)
+- type `bindings::exports::taco::plugin::channel::Unviewable` — (no summary)
 
-## enum `bindings::exports::enco::plugin::channel::Arrival`
+## enum `bindings::exports::taco::plugin::channel::Arrival`
 
 `src/lib.rs`
 
@@ -2356,7 +2356,7 @@ impl Debug for Arrival
 impl PartialEq for Arrival
 ```
 
-## struct `bindings::exports::enco::plugin::channel::Closure`
+## struct `bindings::exports::taco::plugin::channel::Closure`
 
 `src/lib.rs`
 
@@ -2380,7 +2380,7 @@ impl Debug for Closure
 impl PartialEq for Closure
 ```
 
-## struct `bindings::exports::enco::plugin::channel::Command`
+## struct `bindings::exports::taco::plugin::channel::Command`
 
 `src/lib.rs`
 
@@ -2409,7 +2409,7 @@ impl Debug for Command
 impl PartialEq for Command
 ```
 
-## struct `bindings::exports::enco::plugin::channel::Fault`
+## struct `bindings::exports::taco::plugin::channel::Fault`
 
 `src/lib.rs`
 
@@ -2439,7 +2439,7 @@ impl Error for Fault
 impl PartialEq for Fault
 ```
 
-## enum `bindings::exports::enco::plugin::channel::FetchStep`
+## enum `bindings::exports::taco::plugin::channel::FetchStep`
 
 `src/lib.rs`
 
@@ -2476,7 +2476,7 @@ impl Debug for FetchStep
 impl PartialEq for FetchStep
 ```
 
-## struct `bindings::exports::enco::plugin::channel::FileData`
+## struct `bindings::exports::taco::plugin::channel::FileData`
 
 `src/lib.rs`
 
@@ -2500,7 +2500,7 @@ impl Debug for FileData
 impl PartialEq for FileData
 ```
 
-## struct `bindings::exports::enco::plugin::channel::Identity`
+## struct `bindings::exports::taco::plugin::channel::Identity`
 
 `src/lib.rs`
 
@@ -2526,7 +2526,7 @@ impl Debug for Identity
 impl PartialEq for Identity
 ```
 
-## struct `bindings::exports::enco::plugin::channel::Inbound`
+## struct `bindings::exports::taco::plugin::channel::Inbound`
 
 `src/lib.rs`
 
@@ -2577,7 +2577,7 @@ impl Debug for Inbound
 impl PartialEq for Inbound
 ```
 
-## struct `bindings::exports::enco::plugin::channel::Outgoing`
+## struct `bindings::exports::taco::plugin::channel::Outgoing`
 
 `src/lib.rs`
 
@@ -2601,7 +2601,7 @@ impl Debug for Outgoing
 impl PartialEq for Outgoing
 ```
 
-## struct `bindings::exports::enco::plugin::channel::PacingGap`
+## struct `bindings::exports::taco::plugin::channel::PacingGap`
 
 `src/lib.rs`
 
@@ -2629,7 +2629,7 @@ impl Debug for PacingGap
 impl PartialEq for PacingGap
 ```
 
-## enum `bindings::exports::enco::plugin::channel::ReadStep`
+## enum `bindings::exports::taco::plugin::channel::ReadStep`
 
 `src/lib.rs`
 
@@ -2653,7 +2653,7 @@ impl Debug for ReadStep
 impl PartialEq for ReadStep
 ```
 
-## struct `bindings::exports::enco::plugin::channel::Reading`
+## struct `bindings::exports::taco::plugin::channel::Reading`
 
 `src/lib.rs`
 
@@ -2690,7 +2690,7 @@ impl Debug for Reading
 impl PartialEq for Reading
 ```
 
-## struct `bindings::exports::enco::plugin::channel::Socket`
+## struct `bindings::exports::taco::plugin::channel::Socket`
 
 `src/lib.rs`
 
@@ -2702,7 +2702,7 @@ pub struct Socket {
 ```
 
 A WebSocket the host opens and keeps until the mapper asks to reconnect or the connection
-stops; its opening request carries the `user-agent` `Enco/<version>`.
+stops; its opening request carries the `user-agent` `Taco/<version>`.
 
 - `url` — Where to open the socket: a path on the base URL, or an absolute `ws` or `wss` URL.
 
@@ -2720,7 +2720,7 @@ impl Debug for Socket
 impl PartialEq for Socket
 ```
 
-## trait `bindings::exports::enco::plugin::channel::Guest`
+## trait `bindings::exports::taco::plugin::channel::Guest`
 
 `src/lib.rs`
 
@@ -2728,7 +2728,7 @@ impl PartialEq for Socket
 pub trait Guest
 ```
 
-### `bindings::exports::enco::plugin::channel::Guest::origins`
+### `bindings::exports::taco::plugin::channel::Guest::origins`
 
 ```rust
 fn origins() -> Vec<String>
@@ -2737,7 +2737,7 @@ fn origins() -> Vec<String>
 Additional origins for requests and sockets; `*.` before a host covers its subdomains. Read
 when the code loads.
 
-### `bindings::exports::enco::plugin::channel::Guest::pacing`
+### `bindings::exports::taco::plugin::channel::Guest::pacing`
 
 ```rust
 fn pacing() -> ::core::option::Option<PacingGap>
@@ -2746,7 +2746,7 @@ fn pacing() -> ::core::option::Option<PacingGap>
 The gap before each message `send` builds; absent sends each as soon as it is ready. Read
 when the code loads.
 
-### `bindings::exports::enco::plugin::channel::Guest::identify`
+### `bindings::exports::taco::plugin::channel::Guest::identify`
 
 ```rust
 fn identify() -> HttpRequest
@@ -2754,7 +2754,7 @@ fn identify() -> HttpRequest
 
 The request that reads which account the connection reaches.
 
-### `bindings::exports::enco::plugin::channel::Guest::identified`
+### `bindings::exports::taco::plugin::channel::Guest::identified`
 
 ```rust
 fn identified(response: HttpResponse) -> ::core::result::Result<Identity, Fault>
@@ -2762,7 +2762,7 @@ fn identified(response: HttpResponse) -> ::core::result::Result<Identity, Fault>
 
 The account in that request's response.
 
-### `bindings::exports::enco::plugin::channel::Guest::read`
+### `bindings::exports::taco::plugin::channel::Guest::read`
 
 ```rust
 fn read(identity: Identity, state: ::core::option::Option<Json>) -> ::core::result::Result<ReadStep, Fault>
@@ -2775,7 +2775,7 @@ gave one.
 state and retries from `none`, keeping routes and other committed business facts. If the
 mapper rejects `none` too, the host stops the connection.
 
-### `bindings::exports::enco::plugin::channel::Guest::received`
+### `bindings::exports::taco::plugin::channel::Guest::received`
 
 ```rust
 fn received(identity: Identity, state: ::core::option::Option<Json>, arrival: Arrival) -> ::core::result::Result<Reading, Fault>
@@ -2783,7 +2783,7 @@ fn received(identity: Identity, state: ::core::option::Option<Json>, arrival: Ar
 
 What an arrival means, given the latest protocol state.
 
-### `bindings::exports::enco::plugin::channel::Guest::fetch`
+### `bindings::exports::taco::plugin::channel::Guest::fetch`
 
 ```rust
 fn fetch(locator: String, responses: Vec<HttpResponse>, limit: u32) -> ::core::result::Result<FetchStep, Fault>
@@ -2794,7 +2794,7 @@ The next step of fetching the content at `locator`, given the responses so far.
 One fetch may send at most `limit` requests and downloads in all; asking for more is a
 contract failure.
 
-### `bindings::exports::enco::plugin::channel::Guest::split`
+### `bindings::exports::taco::plugin::channel::Guest::split`
 
 ```rust
 fn split(message: Outgoing) -> Vec<Outgoing>
@@ -2803,7 +2803,7 @@ fn split(message: Outgoing) -> Vec<Outgoing>
 The protocol messages to send, in order; at least one, none empty. Together they carry all
 of the message's text and its file, laid out as the protocol needs.
 
-### `bindings::exports::enco::plugin::channel::Guest::send`
+### `bindings::exports::taco::plugin::channel::Guest::send`
 
 ```rust
 fn send(conversation: String, part: Outgoing) -> ::core::result::Result<HttpRequest, Fault>
@@ -2811,7 +2811,7 @@ fn send(conversation: String, part: Outgoing) -> ::core::result::Result<HttpRequ
 
 The request that sends one part to a conversation.
 
-### `bindings::exports::enco::plugin::channel::Guest::answered`
+### `bindings::exports::taco::plugin::channel::Guest::answered`
 
 ```rust
 fn answered(response: HttpResponse) -> ::core::result::Result<::core::option::Option<String>, Fault>
@@ -2823,7 +2823,7 @@ failed.
 A failure with code `channel.conversation_gone` means the conversation no longer exists;
 the host forgets its route.
 
-### `bindings::exports::enco::plugin::channel::Guest::respond`
+### `bindings::exports::taco::plugin::channel::Guest::respond`
 
 ```rust
 fn respond(handle: String, text: ::core::option::Option<String>) -> ::core::result::Result<::core::option::Option<HttpRequest>, Fault>
@@ -2832,7 +2832,7 @@ fn respond(handle: String, text: ::core::option::Option<String>) -> ::core::resu
 The request that answers the accepted message carrying `handle`, showing `text` to its
 sender; absent when nothing more needs sending.
 
-### `bindings::exports::enco::plugin::channel::Guest::commands`
+### `bindings::exports::taco::plugin::channel::Guest::commands`
 
 ```rust
 fn commands(identity: Identity, commands: Vec<Command>) -> Vec<HttpRequest>
@@ -2841,7 +2841,7 @@ fn commands(identity: Identity, commands: Vec<Command>) -> Vec<HttpRequest>
 Requests that offer the host's commands in the protocol's menus, sent when a connection
 starts.
 
-### `bindings::exports::enco::plugin::channel::Guest::activity`
+### `bindings::exports::taco::plugin::channel::Guest::activity`
 
 ```rust
 fn activity(conversation: String, replies_here: bool, shown: ::core::option::Option<String>, update: ActivityUpdate) -> ::core::option::Option<HttpRequest>
@@ -2860,7 +2860,7 @@ The host reads each response with `answered`. When it creates a live view (`view
 `shown`), it keeps the message ID `answered` gives as `shown`, and without one the Run
 shows no view there; an epilogue ends the view, so its ID is not kept.
 
-### `bindings::exports::enco::plugin::channel::Guest::presence`
+### `bindings::exports::taco::plugin::channel::Guest::presence`
 
 ```rust
 fn presence(conversation: String, view: ActivityView) -> ::core::option::Option<HttpRequest>
@@ -2872,7 +2872,7 @@ draft of `view`; absent when the protocol has none.
 The host sends it only where the Run's replies go, when the Run starts and at each refresh
 until it ends, keeps nothing of it, and reads its response with `answered`.
 
-### `bindings::exports::enco::plugin::channel::Guest::open_conversation`
+### `bindings::exports::taco::plugin::channel::Guest::open_conversation`
 
 ```rust
 fn open_conversation(beside: String, session: Vec<String>) -> ::core::option::Option<HttpRequest>
@@ -2886,7 +2886,7 @@ not shown on this connection. `session` is the child's full name, segment by seg
 out the title so that it reads apart from the conversations people open. Opening may leave
 the protocol's one-time notice.
 
-### `bindings::exports::enco::plugin::channel::Guest::opened`
+### `bindings::exports::taco::plugin::channel::Guest::opened`
 
 ```rust
 fn opened(beside: String, response: HttpResponse) -> ::core::result::Result<String, Fault>
@@ -2895,7 +2895,7 @@ fn opened(beside: String, response: HttpResponse) -> ::core::result::Result<Stri
 The nonempty ID of the conversation that an `open-conversation` request made beside
 `beside` created, or why it failed.
 
-### `bindings::exports::enco::plugin::channel::Guest::close_conversation`
+### `bindings::exports::taco::plugin::channel::Guest::close_conversation`
 
 ```rust
 fn close_conversation(conversation: String) -> ::core::option::Option<HttpRequest>
@@ -2907,71 +2907,71 @@ archived; absent when nothing needs sending.
 For instance, this deletes a topic or archives a thread. The host reads its response with
 `answered`.
 
-## type `bindings::exports::enco::plugin::channel::Datetime`
+## type `bindings::exports::taco::plugin::channel::Datetime`
 
 `src/lib.rs`
 
 ```rust
-pub type Datetime = super::super::super::super::enco::plugin::types::Datetime;
+pub type Datetime = super::super::super::super::taco::plugin::types::Datetime;
 ```
 
-## type `bindings::exports::enco::plugin::channel::Failure`
+## type `bindings::exports::taco::plugin::channel::Failure`
 
 `src/lib.rs`
 
 ```rust
-pub type Failure = super::super::super::super::enco::plugin::types::Failure;
+pub type Failure = super::super::super::super::taco::plugin::types::Failure;
 ```
 
-## type `bindings::exports::enco::plugin::channel::HttpRequest`
+## type `bindings::exports::taco::plugin::channel::HttpRequest`
 
 `src/lib.rs`
 
 ```rust
-pub type HttpRequest = super::super::super::super::enco::plugin::types::HttpRequest;
+pub type HttpRequest = super::super::super::super::taco::plugin::types::HttpRequest;
 ```
 
-## type `bindings::exports::enco::plugin::channel::HttpResponse`
+## type `bindings::exports::taco::plugin::channel::HttpResponse`
 
 `src/lib.rs`
 
 ```rust
-pub type HttpResponse = super::super::super::super::enco::plugin::types::HttpResponse;
+pub type HttpResponse = super::super::super::super::taco::plugin::types::HttpResponse;
 ```
 
-## type `bindings::exports::enco::plugin::channel::Json`
+## type `bindings::exports::taco::plugin::channel::Json`
 
 `src/lib.rs`
 
 ```rust
-pub type Json = super::super::super::super::enco::plugin::types::Json;
+pub type Json = super::super::super::super::taco::plugin::types::Json;
 ```
 
-## type `bindings::exports::enco::plugin::channel::QuoteKind`
+## type `bindings::exports::taco::plugin::channel::QuoteKind`
 
 `src/lib.rs`
 
 ```rust
-pub type QuoteKind = super::super::super::super::enco::plugin::types::QuoteKind;
+pub type QuoteKind = super::super::super::super::taco::plugin::types::QuoteKind;
 ```
 
-## type `bindings::exports::enco::plugin::channel::RunEnd`
+## type `bindings::exports::taco::plugin::channel::RunEnd`
 
 `src/lib.rs`
 
 ```rust
-pub type RunEnd = super::super::super::super::enco::plugin::types::RunEnd;
+pub type RunEnd = super::super::super::super::taco::plugin::types::RunEnd;
 ```
 
-## type `bindings::exports::enco::plugin::channel::Unviewable`
+## type `bindings::exports::taco::plugin::channel::Unviewable`
 
 `src/lib.rs`
 
 ```rust
-pub type Unviewable = super::super::super::super::enco::plugin::types::Unviewable;
+pub type Unviewable = super::super::super::super::taco::plugin::types::Unviewable;
 ```
 
-# module `enco_sdk::bindings::exports::enco::plugin::completion`
+# module `taco_sdk::bindings::exports::taco::plugin::completion`
 
 `src/lib.rs`
 
@@ -2980,21 +2980,21 @@ Adapts canonical requests to a model service protocol, as a pure mapper.
 The host sends what `encode` returns to the endpoint and records the response before `decode`
 reads it, so each settlement can be traced to what the service said.
 
-- enum `bindings::exports::enco::plugin::completion::CompleteError` — same as `protocol::CompleteError`
-- struct `bindings::exports::enco::plugin::completion::Completion` — same as `protocol::Completion`
-- struct `bindings::exports::enco::plugin::completion::Request` — same as `protocol::Request`
-- enum `bindings::exports::enco::plugin::completion::StopReason` — same as `protocol::StopReason`
-- trait `bindings::exports::enco::plugin::completion::Guest` — (no summary)
-- type `bindings::exports::enco::plugin::completion::Failure` — (no summary)
-- type `bindings::exports::enco::plugin::completion::HttpRequest` — (no summary)
-- type `bindings::exports::enco::plugin::completion::HttpResponse` — (no summary)
-- type `bindings::exports::enco::plugin::completion::Message` — (no summary)
-- type `bindings::exports::enco::plugin::completion::Overflow` — (no summary)
-- type `bindings::exports::enco::plugin::completion::Settings` — (no summary)
-- type `bindings::exports::enco::plugin::completion::ToolSpec` — (no summary)
-- type `bindings::exports::enco::plugin::completion::Usage` — (no summary)
+- enum `bindings::exports::taco::plugin::completion::CompleteError` — same as `protocol::CompleteError`
+- struct `bindings::exports::taco::plugin::completion::Completion` — same as `protocol::Completion`
+- struct `bindings::exports::taco::plugin::completion::Request` — same as `protocol::Request`
+- enum `bindings::exports::taco::plugin::completion::StopReason` — same as `protocol::StopReason`
+- trait `bindings::exports::taco::plugin::completion::Guest` — (no summary)
+- type `bindings::exports::taco::plugin::completion::Failure` — (no summary)
+- type `bindings::exports::taco::plugin::completion::HttpRequest` — (no summary)
+- type `bindings::exports::taco::plugin::completion::HttpResponse` — (no summary)
+- type `bindings::exports::taco::plugin::completion::Message` — (no summary)
+- type `bindings::exports::taco::plugin::completion::Overflow` — (no summary)
+- type `bindings::exports::taco::plugin::completion::Settings` — (no summary)
+- type `bindings::exports::taco::plugin::completion::ToolSpec` — (no summary)
+- type `bindings::exports::taco::plugin::completion::Usage` — (no summary)
 
-## trait `bindings::exports::enco::plugin::completion::Guest`
+## trait `bindings::exports::taco::plugin::completion::Guest`
 
 `src/lib.rs`
 
@@ -3002,7 +3002,7 @@ reads it, so each settlement can be traced to what the service said.
 pub trait Guest
 ```
 
-### `bindings::exports::enco::plugin::completion::Guest::encode`
+### `bindings::exports::taco::plugin::completion::Guest::encode`
 
 ```rust
 fn encode(settings: Settings, request: Request) -> ::core::result::Result<HttpRequest, Failure>
@@ -3016,7 +3016,7 @@ response before `decode` reads it.
 #### Errors
 `provider.bad_request` when the protocol cannot express `request` or `settings.options`.
 
-### `bindings::exports::enco::plugin::completion::Guest::decode`
+### `bindings::exports::taco::plugin::completion::Guest::decode`
 
 ```rust
 fn decode(response: HttpResponse) -> ::core::result::Result<Completion, CompleteError>
@@ -3033,86 +3033,86 @@ HTTP 413 always does. Otherwise `failed`, with the codes `provider.auth`,
 `provider.rate_limited`, `provider.server`, `provider.bad_request`, `provider.bad_response`
 and `timeout`.
 
-## type `bindings::exports::enco::plugin::completion::Failure`
+## type `bindings::exports::taco::plugin::completion::Failure`
 
 `src/lib.rs`
 
 ```rust
-pub type Failure = super::super::super::super::enco::plugin::types::Failure;
+pub type Failure = super::super::super::super::taco::plugin::types::Failure;
 ```
 
-## type `bindings::exports::enco::plugin::completion::HttpRequest`
+## type `bindings::exports::taco::plugin::completion::HttpRequest`
 
 `src/lib.rs`
 
 ```rust
-pub type HttpRequest = super::super::super::super::enco::plugin::types::HttpRequest;
+pub type HttpRequest = super::super::super::super::taco::plugin::types::HttpRequest;
 ```
 
-## type `bindings::exports::enco::plugin::completion::HttpResponse`
+## type `bindings::exports::taco::plugin::completion::HttpResponse`
 
 `src/lib.rs`
 
 ```rust
-pub type HttpResponse = super::super::super::super::enco::plugin::types::HttpResponse;
+pub type HttpResponse = super::super::super::super::taco::plugin::types::HttpResponse;
 ```
 
-## type `bindings::exports::enco::plugin::completion::Message`
+## type `bindings::exports::taco::plugin::completion::Message`
 
 `src/lib.rs`
 
 ```rust
-pub type Message = super::super::super::super::enco::plugin::types::Message;
+pub type Message = super::super::super::super::taco::plugin::types::Message;
 ```
 
-## type `bindings::exports::enco::plugin::completion::Overflow`
+## type `bindings::exports::taco::plugin::completion::Overflow`
 
 `src/lib.rs`
 
 ```rust
-pub type Overflow = super::super::super::super::enco::plugin::types::Overflow;
+pub type Overflow = super::super::super::super::taco::plugin::types::Overflow;
 ```
 
-## type `bindings::exports::enco::plugin::completion::Settings`
+## type `bindings::exports::taco::plugin::completion::Settings`
 
 `src/lib.rs`
 
 ```rust
-pub type Settings = super::super::super::super::enco::plugin::types::Settings;
+pub type Settings = super::super::super::super::taco::plugin::types::Settings;
 ```
 
-## type `bindings::exports::enco::plugin::completion::ToolSpec`
+## type `bindings::exports::taco::plugin::completion::ToolSpec`
 
 `src/lib.rs`
 
 ```rust
-pub type ToolSpec = super::super::super::super::enco::plugin::types::ToolSpec;
+pub type ToolSpec = super::super::super::super::taco::plugin::types::ToolSpec;
 ```
 
-## type `bindings::exports::enco::plugin::completion::Usage`
+## type `bindings::exports::taco::plugin::completion::Usage`
 
 `src/lib.rs`
 
 ```rust
-pub type Usage = super::super::super::super::enco::plugin::types::Usage;
+pub type Usage = super::super::super::super::taco::plugin::types::Usage;
 ```
 
-# module `enco_sdk::bindings::exports::enco::plugin::lifecycle`
+# module `taco_sdk::bindings::exports::taco::plugin::lifecycle`
 
 `src/lib.rs`
 
 Describes and checks the component without assigning its registry identity.
 
-- struct `bindings::exports::enco::plugin::lifecycle::Credential` — A secret the host writes into the plugin's requests or frames; the plugin never sees it.
-- struct `bindings::exports::enco::plugin::lifecycle::Description` — Plugin-wide facts and requirements.
-- struct `bindings::exports::enco::plugin::lifecycle::HeaderPlacement` — A request header that carries a credential.
-- enum `bindings::exports::enco::plugin::lifecycle::Location` — Where the host writes a credential; a socket's opening handshake is a request like any other.
-- struct `bindings::exports::enco::plugin::lifecycle::Placement` — One place a credential goes, and the only origin that receives it there.
-- trait `bindings::exports::enco::plugin::lifecycle::Guest` — (no summary)
-- type `bindings::exports::enco::plugin::lifecycle::Failure` — (no summary)
-- type `bindings::exports::enco::plugin::lifecycle::Json` — (no summary)
+- struct `bindings::exports::taco::plugin::lifecycle::Credential` — A secret the host writes into the plugin's requests or frames; the plugin never sees it.
+- struct `bindings::exports::taco::plugin::lifecycle::Description` — Plugin-wide facts and requirements.
+- struct `bindings::exports::taco::plugin::lifecycle::HeaderPlacement` — A request header that carries a credential.
+- enum `bindings::exports::taco::plugin::lifecycle::Location` — Where the host writes a credential; a socket's opening handshake is a request like any other.
+- struct `bindings::exports::taco::plugin::lifecycle::Placement` — One place a credential goes, and the only origin that receives it there.
+- trait `bindings::exports::taco::plugin::lifecycle::Guest` — (no summary)
+- type `bindings::exports::taco::plugin::lifecycle::Failure` — (no summary)
+- type `bindings::exports::taco::plugin::lifecycle::Json` — (no summary)
 
-## struct `bindings::exports::enco::plugin::lifecycle::Credential`
+## struct `bindings::exports::taco::plugin::lifecycle::Credential`
 
 `src/lib.rs`
 
@@ -3138,7 +3138,7 @@ impl Debug for Credential
 impl PartialEq for Credential
 ```
 
-## struct `bindings::exports::enco::plugin::lifecycle::Description`
+## struct `bindings::exports::taco::plugin::lifecycle::Description`
 
 `src/lib.rs`
 
@@ -3164,7 +3164,7 @@ impl Debug for Description
 impl PartialEq for Description
 ```
 
-## struct `bindings::exports::enco::plugin::lifecycle::HeaderPlacement`
+## struct `bindings::exports::taco::plugin::lifecycle::HeaderPlacement`
 
 `src/lib.rs`
 
@@ -3188,7 +3188,7 @@ impl Debug for HeaderPlacement
 impl PartialEq for HeaderPlacement
 ```
 
-## enum `bindings::exports::enco::plugin::lifecycle::Location`
+## enum `bindings::exports::taco::plugin::lifecycle::Location`
 
 `src/lib.rs`
 
@@ -3215,7 +3215,7 @@ impl Debug for Location
 impl PartialEq for Location
 ```
 
-## struct `bindings::exports::enco::plugin::lifecycle::Placement`
+## struct `bindings::exports::taco::plugin::lifecycle::Placement`
 
 `src/lib.rs`
 
@@ -3240,7 +3240,7 @@ impl Debug for Placement
 impl PartialEq for Placement
 ```
 
-## trait `bindings::exports::enco::plugin::lifecycle::Guest`
+## trait `bindings::exports::taco::plugin::lifecycle::Guest`
 
 `src/lib.rs`
 
@@ -3248,7 +3248,7 @@ impl PartialEq for Placement
 pub trait Guest
 ```
 
-### `bindings::exports::enco::plugin::lifecycle::Guest::describe`
+### `bindings::exports::taco::plugin::lifecycle::Guest::describe`
 
 ```rust
 fn describe(config: Json) -> ::core::result::Result<Description, Failure>
@@ -3260,7 +3260,7 @@ An empty object must be accepted and provide the plugin's minimum capabilities.
 Declarations are fixed when the code and settings are registered, so this runs without
 network access.
 
-### `bindings::exports::enco::plugin::lifecycle::Guest::probe`
+### `bindings::exports::taco::plugin::lifecycle::Guest::probe`
 
 ```rust
 async fn probe() -> ::core::result::Result<(), Failure>
@@ -3268,18 +3268,18 @@ async fn probe() -> ::core::result::Result<(), Failure>
 
 Check the component without network access or owner-specific configuration.
 
-## type `bindings::exports::enco::plugin::lifecycle::Failure`
+## type `bindings::exports::taco::plugin::lifecycle::Failure`
 
 `src/lib.rs`
 
 ```rust
-pub type Failure = super::super::super::super::enco::plugin::types::Failure;
+pub type Failure = super::super::super::super::taco::plugin::types::Failure;
 ```
 
-## type `bindings::exports::enco::plugin::lifecycle::Json`
+## type `bindings::exports::taco::plugin::lifecycle::Json`
 
 `src/lib.rs`
 
 ```rust
-pub type Json = super::super::super::super::enco::plugin::types::Json;
+pub type Json = super::super::super::super::taco::plugin::types::Json;
 ```

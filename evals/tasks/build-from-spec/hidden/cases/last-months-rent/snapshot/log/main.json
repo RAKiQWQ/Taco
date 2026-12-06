@@ -89,7 +89,7 @@
     "at": "2026-10-25T19:15:16.351Z",
     "body": {
       "call": "01M5T7T4Q2MN0BFSPMJ3D0MYNX",
-      "content": "{\n  \"files\": [\n    \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.enco/plugins/cairn\",\n    \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.enco/plugins/cairn/.cargo/config.toml\",\n    \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.enco/plugins/cairn/.gitignore\",\n    \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.enco/plugins/cairn/Cargo.lock\",\n    \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.enco/plugins/cairn/Cargo.toml\",\n    \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.enco/plugins/cairn/README.md\",\n    \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.enco/plugins/cairn/src/lib.rs\"\n  ]\n}",
+      "content": "{\n  \"files\": [\n    \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.taco/plugins/cairn\",\n    \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.taco/plugins/cairn/.cargo/config.toml\",\n    \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.taco/plugins/cairn/.gitignore\",\n    \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.taco/plugins/cairn/Cargo.lock\",\n    \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.taco/plugins/cairn/Cargo.toml\",\n    \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.taco/plugins/cairn/README.md\",\n    \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.taco/plugins/cairn/src/lib.rs\"\n  ]\n}",
       "full": null,
       "images": [],
       "kind": "tool_call_settled",
@@ -129,7 +129,7 @@
     "at": "2026-10-25T19:15:16.371Z",
     "body": {
       "call": "01M5T7T4RCXKKX6Y50MR44F5MP",
-      "content": "{\n  \"bytes\": 5146,\n  \"path\": \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.enco/plugins/cairn/src/lib.rs\"\n}",
+      "content": "{\n  \"bytes\": 5146,\n  \"path\": \"/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.taco/plugins/cairn/src/lib.rs\"\n}",
       "full": null,
       "images": [],
       "kind": "tool_call_settled",
@@ -209,7 +209,7 @@
     "at": "2026-10-25T19:15:42.147Z",
     "body": {
       "call": "01M5T7T4SQP9PEVN1QY222YG97",
-      "content": "# Registration 2\n\n\"Add a cairn plugin for the owner's Cairn tasks\"\n\n- `config.toml`: changed `[plugin.cairn]` → generation 9\n- `plugins/cairn`: created with new code → generation 8 · trial\n\nBuilds:\n- `plugins/cairn`: built. Full log: `/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.enco/.data/blobs/da/dacb44514176b7090b7cb242a70db5b7296f42f5c9109ea42580215fb807a87e`\n\nNew code starts on trial: generation 8 becomes healthy once the required probe and first calls succeed.\n\nNext: check again with `self_status {}`.\n",
+      "content": "# Registration 2\n\n\"Add a cairn plugin for the owner's Cairn tasks\"\n\n- `config.toml`: changed `[plugin.cairn]` → generation 9\n- `plugins/cairn`: created with new code → generation 8 · trial\n\nBuilds:\n- `plugins/cairn`: built. Full log: `/private/var/folders/vv/50s75ykj5mz10xzj033jf3dc0000gn/T/pjx014n3ecqj/lin/.taco/.data/blobs/da/dacb44514176b7090b7cb242a70db5b7296f42f5c9109ea42580215fb807a87e`\n\nNew code starts on trial: generation 8 becomes healthy once the required probe and first calls succeed.\n\nNext: check again with `self_status {}`.\n",
       "full": null,
       "images": [],
       "kind": "tool_call_settled",

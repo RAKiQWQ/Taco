@@ -1,61 +1,75 @@
 <div align="center">
 
-# Enco
+# Taco
 
-Enco 是运行在你自己设备上的私人 Agent 助理。Rust 内核，WebAssembly 插件，拥有运行中修改、验证并回退自己的能力。
+Taco 是基于 [Enco](https://github.com/Darkatse/Enco) 演进的私人 Agent 助理：面向 1c1g 低配主机常驻优化，支持把插件编译与重负载命令卸载到 Fly.io Sprites 或外部 SSH VM，并引入高主动性脉冲、渐进式技能与跨轮次记事本。Rust 内核，WebAssembly 插件，拥有运行中修改、验证并回退自己的能力。
 > 轻盈，自由，自我构建。永远在线。
 
 [English](README.md) · **简体中文**
 
-[![License](https://img.shields.io/github/license/Darkatse/Enco?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/github/license/Darkatse/Taco?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.99.0-b7410e?style=flat-square&logo=rust)](rust-toolchain.toml)
 
 </div>
 
 > [!NOTE]
-> Enco 仍处于早期开发阶段。当前已实现内核（P0）、插件热替换与自动回退（P1）、Agent 自主维护插件（P2）、渠道插件化（P3：对话回溯，Telegram、Discord 与 QQ OneBot），以及把任务委派给子 Session。下一阶段是多设备的 Space（P4），进度见[路线图](#路线图)。在 1.0 之前，Enco 的功能、接口与配置可能会有变化。
+> Taco 仍处于早期开发阶段。当前已实现内核（P0）、插件热替换与自动回退（P1）、Agent 自主维护插件（P2）、渠道插件化（P3：对话回溯，Telegram、Discord 与 QQ OneBot），以及把任务委派给子 Session。下一阶段是多设备的 Space（P4），进度见[路线图](#路线图)。在 1.0 之前，Taco 的功能、接口与配置可能会有变化。
 
-## Enco 是什么
+## Taco 是什么
 
-Enco 设计为只服务一位主人的私人助理。它在所在机器上拥有完整权限，把做过的事记入追加式日志，并拥有独立的记忆库。
+Taco 设计为只服务一位主人的私人助理。它在所在机器上拥有完整权限，把做过的事记入追加式日志，并拥有独立的记忆库。
 
-Agent 应该是自由的、灵活的，可是现实世界却充满了限制。Enco 力求回答这个问题：当运行中的 Agent 脚下的代码、进程或设备发生变化时，Agent 怎样适应变化并安全地继续？
+Agent 应该是自由的、灵活的，可是现实世界却充满了限制。Taco 力求回答这个问题：当运行中的 Agent 脚下的代码、进程或设备发生变化时，Agent 怎样适应变化并安全地继续？
 
-Enco 整个系统设计遵循一个原则：Agent 经正式路径提交的任何修改或迁移，都不能破坏它自己和主人修复它的能力。完整设计见 [docs/design/](docs/design/README.md)。
+Taco 整个系统设计遵循一个原则：Agent 经正式路径提交的任何修改或迁移，都不能破坏它自己和主人修复它的能力。完整设计见 [docs/design/](docs/design/README.md)。
 
 ## 设计
 
 ### 能力皆是插件，安全由内核把控
 
-一切的能力都来自于 WebAssembly 插件。所有的插件都可以被 Enco 在运行过程中进行实时改写与替换。
+一切的能力都来自于 WebAssembly 插件。所有的插件都可以被 Taco 在运行过程中进行实时改写与替换。
 
-模型服务商（OpenAI-Compatible、OpenAI Responses、Anthropic Messages、Gemini、DeepSeek）、相关性决策（TypeSafe）、网页搜索与抓取工具、每次模型请求的组装策略（`composer`），以及聊天渠道（Telegram、Discord、QQ OneBot），全部是独立的 WebAssembly 组件。内核只负责记录事实、确定每个 Round 由哪份代码服务、校验请求和调度执行。不喜欢某个插件的做法，可以 fork 它，也可以直接让你的 Enco 写一个新的。
+模型服务商（OpenAI-Compatible、OpenAI Responses、Anthropic Messages、Gemini、DeepSeek）、相关性决策（TypeSafe）、网页搜索与抓取工具、每次模型请求的组装策略（`composer`），以及聊天渠道（Telegram、Discord、QQ OneBot），全部是独立的 WebAssembly 组件。内核只负责记录事实、确定每个 Round 由哪份代码服务、校验请求和调度执行。不喜欢某个插件的做法，可以 fork 它，也可以直接让你的 Taco 写一个新的。
 
 插件只能调用 [WIT 契约](sdk/wit/CONTRACT.md) 提供的能力，内核保证类型与回退安全。顺带从根源上解决插件依赖地狱。
 
 ### 实时自举修改与崩溃自动回退
 
-Agent 被定位为 Enco 的使用者，也是它长期的维护者。Enco 会自动编译 SDK 与宿主文档，Agent 只需阅读手册和插件源码就能修复/编写插件，全程不需要读 Enco 宿主源码。
+Agent 被定位为 Taco 的使用者，也是它长期的维护者。Taco 会自动编译 SDK 与宿主文档，Agent 只需阅读手册和插件源码就能修复/编写插件，全程不需要读 Taco 宿主源码。
 
-插件、配置与 API 端点更改后统一经校验登记保存。所有的崩溃/失败会被形式化机制自动回退，回退到上一个健康的版本。所有插件都崩溃且无法恢复时，Enco 会自动切换到内置最小化安全模式，保证 Enco 永远在线，永远陪伴。
+插件、配置与 API 端点更改后统一经校验登记保存。所有的崩溃/失败会被形式化机制自动回退，回退到上一个健康的版本。所有插件都崩溃且无法恢复时，Taco 会自动切换到内置最小化安全模式，保证 Taco 永远在线，永远陪伴。
 
 ### 记录即是持续性
 
-凡所行动，皆有记录。记录便是 Enco 的连续性所在，崩溃可恢复，随处可安身。从第一天起就为赛博空间所设计。
+凡所行动，皆有记录。记录便是 Taco 的连续性所在，崩溃可恢复，随处可安身。从第一天起就为赛博空间所设计。
 
-每次模型请求和工具调用在执行前都先写入追加式日志（Log），模型看到的请求一定是已经记录过的。请求由纯函数插件 `composer` 组装为确定性内容并落盘，崩溃或重启后依然可以继续。存储在 SQLite 的日志即为 Agent 的锚点，Rust 静态编译 + SQLite 单文件日志保证了 Enco 可以在任何地方运行，随时重启，随时迁移。
+每次模型请求和工具调用在执行前都先写入追加式日志（Log），模型看到的请求一定是已经记录过的。请求由纯函数插件 `composer` 组装为确定性内容并落盘，崩溃或重启后依然可以继续。存储在 SQLite 的日志即为 Agent 的锚点，Rust 静态编译 + SQLite 单文件日志保证了 Taco 可以在任何地方运行，随时重启，随时迁移。
 
 ### 长期记忆
 
 长期记忆存放在单独的 SQLite 中，作为唯一的权威来源。召回经过 [TriviumDB](https://github.com/YoKONCy/TriviumDB) 索引，把向量检索和适合中文的关键词检索结合起来。
 
-记忆是私人助理的灵魂所在。Enco 从第一天起就支持了私人记忆库，虽然很简单，但是效果还不错。
+记忆是私人助理的灵魂所在。Taco 从第一天起就支持了私人记忆库，虽然很简单，但是效果还不错。
+
+### 1c1g 低配常驻与外部 VM 算力卸载（`[offload]`）
+
+常驻守护消息与运行 `rustc` 编译是截然不同的资源曲线。Taco 对低配宿主（如 1 vCPU / 1 GiB RAM VPS）做了专门裁剪：Wasmtime 使用按需动态线性内存（取消每实例 4 GiB 虚拟地址预留）与低配单线程 Cranelift 编译，配合受限 Tokio 阻塞线程池与 mimalloc 定时归还物理页。
+
+同时，配置 `[offload]`（示例见 [`examples/low-resource-sprites.toml`](examples/low-resource-sprites.toml)）后，Taco 可将插件 `clippy` / `build` / `doc` 编译以及 `shell_exec(target = "remote")` 重负载命令卸载到 **Fly.io Sprites**（空闲自动休眠免计算费、亚秒级唤醒、保留远程 Cargo 增量缓存并支持写时复制快照 `checkpoint`）或任意 OpenSSH Linux 机器，1c1g 宿主无需安装本地 Rust 工具链，同时完整保留本地 SQLite 构建缓存、空配置加载校验与回退门禁。
+
+### 高主动性闭环：脉冲、渐进式技能与记事本（`[proactive]`）
+
+借鉴 [Hermes Agent](https://github.com/NousResearch/hermes-agent)，Taco 不再只是被动等待提问：
+
+- **空闲自主脉冲（`[proactive]`）**：监督器在启动时播种时间戳（绝不在开机瞬间偷跑请求），服从主人时区的免打扰时段（`quiet_hours`）与最小空闲门槛，向目标会话投递一等公民 `Pulse` 事件（巡检 `Check` 与自维护 `Curate`）。无事发生时以 `reply_skip` 静默收尾，需要主人决策时才主动汇报。
+- **渐进式技能（`skill_view` / `skill_manage`）**：`~/.taco/skills/<name>/SKILL.md` 只在系统提示词中披露一行简短摘要，按需加载全文与 `references/` 附属文件，Agent 解决复杂流程后可自主沉淀与修补技能。
+- **持久化记事本（`notepad`）**：独立的 SQLite 键值草稿本（默认 `pulse` 主题），用于跨定时与跨脉冲记录游标、水位线和待办检查表，避免临时状态污染长期记忆。
 
 ### 外部只经映射器进入
 
-外部数据会严格类型化为 Enco 的内部格式，尽可能确保数据的一致性和可重现性。
+外部数据会严格类型化为 Taco 的内部格式，尽可能确保数据的一致性和可重现性。
 
-第三方工具服务（如 MCP）、模型服务、网页、文档、命令输出和聊天协议都不受 Enco 控制。它们只经映射器进入系统。映射器是零依赖的 WebAssembly 组件，只负责把原文翻译成 Enco 自己的类型：它不需要信任，同样的输入总得到同样的结果。类型化是可靠性的基石。
+第三方工具服务（如 MCP）、模型服务、网页、文档、命令输出和聊天协议都不受 Taco 控制。它们只经映射器进入系统。映射器是零依赖的 WebAssembly 组件，只负责把原文翻译成 Taco 自己的类型：它不需要信任，同样的输入总得到同样的结果。类型化是可靠性的基石。
 
 ### 一个 Ghost，多台设备漫游（P4 与 P5）
 
@@ -71,7 +85,7 @@ Agent 被定位为 Enco 的使用者，也是它长期的维护者。Enco 会自
 
 内核运行在 tokio 上，插件运行在 Wasmtime 上。在桌面原型上，插件增量构建约 1 秒，编译组件约 27 毫秒，创建实例约 40 微秒，一次调用约 1.5 微秒。和模型的延迟相比，插件边界的开销很小，性能工作主要放在减少大块数据的复制上。
 
-目前 Enco 在 macOS 和 Linux 上以后台服务加命令行客户端的形式运行（已在 macOS 上测试）。手机之后作为完整节点加入（P5）：Android 用 Cranelift 运行插件，iOS 用 Pulley 解释器，并在系统挂起应用前把手上的会话交给常驻节点。Windows 支持已列入路线图，Unix 环境优先，届时本地协议在 Windows 上改用命名管道代替 Unix domain socket。
+目前 Taco 在 macOS 和 Linux 上以后台服务加命令行客户端的形式运行（已在 macOS 上测试）。手机之后作为完整节点加入（P5）：Android 用 Cranelift 运行插件，iOS 用 Pulley 解释器，并在系统挂起应用前把手上的会话交给常驻节点。Windows 支持已列入路线图，Unix 环境优先，届时本地协议在 Windows 上改用命名管道代替 Unix domain socket。
 
 ## 路线图
 
@@ -90,7 +104,7 @@ Agent 被定位为 Enco 的使用者，也是它长期的维护者。Enco 会自
 
 ## 使用 AI 协助安装
 
-可以将 [Enco 安装与使用 Skill](skills/enco-installation/SKILL.md) 交给你的工作 Agent（如 Claude Code、Codex），按指南完成源码构建、`~/.enco` 初始化、模型与记忆配置、Telegram、Discord 与 QQ 渠道接入以及运行验证。支持技能的工具可加载 `skills/enco-installation` 目录，也可以直接让 AI 阅读该文件。
+可以将 [Taco 安装与使用 Skill](skills/taco-installation/SKILL.md) 交给你的工作 Agent（如 Claude Code、Codex），按指南完成源码构建、`~/.taco` 初始化、模型与记忆配置、Telegram、Discord 与 QQ 渠道接入以及运行验证。支持技能的工具可加载 `skills/taco-installation` 目录，也可以直接让 AI 阅读该文件。
 
 ## 安装与开发
 
@@ -99,21 +113,21 @@ Agent 被定位为 Enco 的使用者，也是它长期的维护者。Enco 会自
 Linux 与 macOS（x64 与 arm64）：
 
 ```bash
-curl -fsSL https://install.enco.sh | sh
+curl -fsSL https://install.taco.sh | sh
 ```
 
-脚本默认安装最新的正式版或最新的 nightly 构建。如果希望 Enco 自己编写和修改插件，还需要安装 [rustup](https://rustup.rs)。
+脚本默认安装最新的正式版或最新的 nightly 构建。如果希望 Taco 自己编写和修改插件，还需要安装 [rustup](https://rustup.rs)。
 
 ### Docker
 
-镜像 `ghcr.io/darkatse/enco:edge` 自带固定版本的 Rust 工具链，Enco 在容器里也能构建插件。可以使用 [`docker-compose.yaml`](docker-compose.yaml)：
+镜像 `ghcr.io/darkatse/taco:edge` 自带固定版本的 Rust 工具链，Taco 在容器里也能构建插件。可以使用 [`docker-compose.yaml`](docker-compose.yaml)：
 
 ```bash
-mkdir -p enco-home
-docker compose run --rm enco init
-# 编辑 enco-home/.enco/config.toml，并把其中写明的 API 密钥放进 .env
+mkdir -p taco-home
+docker compose run --rm taco init
+# 编辑 taco-home/.taco/config.toml，并把其中写明的 API 密钥放进 .env
 docker compose up -d
-docker compose exec enco enco chat
+docker compose exec taco taco chat
 ```
 
 ### 从源码构建
@@ -121,25 +135,25 @@ docker compose exec enco enco chat
 需要 Rust 1.99.0 与 `wasm32-wasip2` 目标。版本固定在 `rust-toolchain.toml` 中，第一次构建时 `rustup` 会自动安装。
 
 ```bash
-git clone https://github.com/Darkatse/Enco.git
-cd Enco
+git clone https://github.com/Darkatse/Taco.git
+cd Taco
 cargo fetch                   # 首次预取依赖；xtask 命令离线运行
 for manifest in sdk/Cargo.toml evals/runner/Cargo.toml plugins/*/Cargo.toml; do
     cargo fetch --manifest-path "$manifest"
 done
 cargo xtask build-factory      # 构建内置插件
-cargo run -p enco -- init      # 创建 ~/.enco 与配置模板
+cargo run -p taco -- init      # 创建 ~/.taco 与配置模板
 ```
 
-编辑 `~/.enco/config.toml`（示例见 [`examples/`](examples/)），导出其中指定的 API key 环境变量，然后启动服务：
+编辑 `~/.taco/config.toml`（示例见 [`examples/`](examples/)），导出其中指定的 API key 环境变量，然后启动服务：
 
 ```bash
-cargo run -p enco -- serve     # 启动服务
-cargo run -p enco -- chat      # 在另一个终端中
-cargo run -p enco -- send --image photo.png "Describe this image"
+cargo run -p taco -- serve     # 启动服务
+cargo run -p taco -- chat      # 在另一个终端中
+cargo run -p taco -- send --image photo.png "Describe this image"
 ```
 
-常驻说明放在 `~/.enco/AGENTS.md` 与 `~/.enco/profiles/<名字>.md`，运行时数据放在 `~/.enco/.data/`，设置 `ENCO_HOME` 可以使用 `~/.enco` 以外的目录。日常命令、多模态收发、对话回溯、插件开发管理以及 Telegram、Discord 与 QQ 渠道接入，见 [使用与渠道指南](docs/Usage.md) 与 [插件说明](plugins/README.md)。
+常驻说明放在 `~/.taco/AGENTS.md` 与 `~/.taco/profiles/<名字>.md`，运行时数据放在 `~/.taco/.data/`，设置 `TACO_HOME` 可以使用 `~/.taco` 以外的目录。日常命令、多模态收发、对话回溯、插件开发管理以及 Telegram、Discord 与 QQ 渠道接入，见 [使用与渠道指南](docs/Usage.md) 与 [插件说明](plugins/README.md)。
 
 开发与提交改动前请运行离线门禁：
 
@@ -152,7 +166,7 @@ cargo xtask check
 ## 文档
 
 - [docs/Usage.md](docs/Usage.md)：日常命令、多模态、插件管理与 Telegram / Discord / QQ 渠道接入指南
-- [skills/enco-installation/SKILL.md](skills/enco-installation/SKILL.md)：供工作 Agent 使用的安装与配置 Skill
+- [skills/taco-installation/SKILL.md](skills/taco-installation/SKILL.md)：供工作 Agent 使用的安装与配置 Skill
 - [docs/design/](docs/design/README.md)：设计总纲与各领域的判断
 - [docs/Roadmap.md](docs/Roadmap.md)：各阶段的计划与验收标准
 - [LESSONS.md](LESSONS.md)：实践中被证伪的做法，改代码前先读
@@ -165,7 +179,7 @@ cargo xtask check
 
 ## 致谢
 
-Enco 的设计借鉴了这些项目：
+Taco 源自 [Darkatse/Enco](https://github.com/Darkatse/Enco)，主动性闭环设计参考了 [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent)，并借鉴了这些项目：
 
 - [Operit2](https://github.com/AAswordman/Operit2)：设备作为对等节点，工作可以在节点之间转移。
 - [ZeroClaw](https://github.com/zeroclaw-labs/zeroclaw)：直接基于 WIT 与 Wasmtime 的插件，以及按代际应用配置、忽略旧代际迟到结果的做法。
@@ -178,9 +192,9 @@ Enco 的设计借鉴了这些项目：
 - [SillyTavern](https://github.com/SillyTavern/SillyTavern)：因为它的 prompt manager，请求组装被设计成每段会话可以各自选择的插件。
 - [Zed](https://zed.dev/)：同时链接旧版本 world 来演进 WIT 契约。
 
-整体设计还通过五个透镜审视自己。Erlang 提供了进程持有自身状态、在监督下替换代码的思路。Plan 9 的进程命名空间与 `import`、`cpu` 命令，对应到每个 Round 的能力快照、`invoke` 与 `roam`。Smalltalk 展示了一个在运行中修改自身的系统。Lisp 把代码当作数据，Enco 也把日志和每一次模型请求当作数据。边界类型在边界上把外来数据一次翻译成语言自己的类型：F# 与 Idris 的类型提供器、Elm 的 decoder、带归责的 Typed Racket 类型化导入，以及 [TypeScript 的内容映射器](https://github.com/microsoft/typescript-go/pull/4712)。Enco 的映射器沿用这一思路，并补上它们的历史教训：映射器不能做 I/O，外部契约钉住而不是现查。
+整体设计还通过五个透镜审视自己。Erlang 提供了进程持有自身状态、在监督下替换代码的思路。Plan 9 的进程命名空间与 `import`、`cpu` 命令，对应到每个 Round 的能力快照、`invoke` 与 `roam`。Smalltalk 展示了一个在运行中修改自身的系统。Lisp 把代码当作数据，Taco 也把日志和每一次模型请求当作数据。边界类型在边界上把外来数据一次翻译成语言自己的类型：F# 与 Idris 的类型提供器、Elm 的 decoder、带归责的 Typed Racket 类型化导入，以及 [TypeScript 的内容映射器](https://github.com/microsoft/typescript-go/pull/4712)。Taco 的映射器沿用这一思路，并补上它们的历史教训：映射器不能做 I/O，外部契约钉住而不是现查。
 
-Enco 基于 [Wasmtime](https://wasmtime.dev/)、[tokio](https://tokio.rs/) 与 [SQLite](https://sqlite.org/) 构建。记忆召回使用 [@YoKONCy](https://github.com/YoKONCy) 的 [TriviumDB](https://github.com/YoKONCy/TriviumDB)。
+Taco 基于 [Wasmtime](https://wasmtime.dev/)、[tokio](https://tokio.rs/) 与 [SQLite](https://sqlite.org/) 构建。记忆召回使用 [@YoKONCy](https://github.com/YoKONCy) 的 [TriviumDB](https://github.com/YoKONCy/TriviumDB)。
 
 ## 许可
 

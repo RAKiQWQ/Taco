@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn forwarded_speech_keeps_all_origin_kinds_and_never_becomes_a_command() -> Result<(), String> {
-    use enco_sdk::{channel::Quoted, types::QuoteKind};
+    use taco_sdk::{channel::Quoted, types::QuoteKind};
     for (origin, sender, name, conversation) in [
         (
             json!({"type":"user","date":1793275200,"sender_user":{"id":80,"is_bot":false,"first_name":"Bob"}}),
@@ -60,7 +60,7 @@ fn forwarded_speech_keeps_all_origin_kinds_and_never_becomes_a_command() -> Resu
 
 #[test]
 fn replies_share_image_decoding_and_strip_only_leading_bot_mentions() -> Result<(), String> {
-    use enco_sdk::{channel::Quoted, types::QuoteKind};
+    use taco_sdk::{channel::Quoted, types::QuoteKind};
     let inbound = receive_message(json!({
         "message_id":11,"date":1793361600,"chat":{"id":-100,"type":"supergroup"},
         "from":{"id":7,"is_bot":false,"first_name":"Ada"},"text":"@helperbot @helperbot what about @helperbot?",
@@ -106,9 +106,9 @@ fn malformed_content_is_visible_without_blocking_the_message() -> Result<(), Str
     // A malformed bold entity changes nothing the text says, so only the file is missing.
     assert_eq!(content.unviewable.len(), 1);
     assert!(
-        matches!(&content.unviewable[0].reason, enco_sdk::types::UnviewableReason::Unavailable(reason) if reason.contains("file_id"))
+        matches!(&content.unviewable[0].reason, taco_sdk::types::UnviewableReason::Unavailable(reason) if reason.contains("file_id"))
     );
-    let enco_sdk::channel::Quoted::Messages(messages) =
+    let taco_sdk::channel::Quoted::Messages(messages) =
         content.quote.ok_or("missing quote")?.messages
     else {
         return Err("missing quoted content".into());
@@ -133,7 +133,7 @@ fn replying_to_a_forward_uses_the_original_speaker() -> Result<(), String> {
     let Action::Message(content) = inbound.action else {
         return Err("missing content".into());
     };
-    let enco_sdk::channel::Quoted::Messages(messages) =
+    let taco_sdk::channel::Quoted::Messages(messages) =
         content.quote.ok_or("missing quote")?.messages
     else {
         return Err("missing messages".into());
@@ -161,7 +161,7 @@ fn a_private_photo_forward_has_only_quoted_content() -> Result<(), String> {
         return Err("missing content".into());
     };
     assert!(content.text.is_empty() && content.attachments.is_empty());
-    let enco_sdk::channel::Quoted::Messages(messages) =
+    let taco_sdk::channel::Quoted::Messages(messages) =
         content.quote.ok_or("missing quote")?.messages
     else {
         return Err("missing messages".into());
@@ -184,7 +184,7 @@ fn a_reply_to_an_anonymous_admin_is_by_the_group_it_was_sent_as() -> Result<(), 
     let Action::Message(content) = inbound.action else {
         return Err("missing content".into());
     };
-    let enco_sdk::channel::Quoted::Messages(messages) =
+    let taco_sdk::channel::Quoted::Messages(messages) =
         content.quote.ok_or("missing quote")?.messages
     else {
         return Err("missing messages".into());
@@ -206,7 +206,7 @@ fn a_malformed_forward_origin_keeps_the_forwarded_content() -> Result<(), String
     let Action::Message(content) = inbound.action else {
         return Err("missing content".into());
     };
-    let enco_sdk::channel::Quoted::Messages(messages) =
+    let taco_sdk::channel::Quoted::Messages(messages) =
         content.quote.ok_or("missing quote")?.messages
     else {
         return Err("missing messages".into());
@@ -232,7 +232,7 @@ fn replies_keep_documents_and_nonfile_content_stays_descriptive() -> Result<(), 
     let Action::Message(content) = inbound.action else {
         return Err("message".into());
     };
-    let enco_sdk::channel::Quoted::Messages(messages) = content.quote.ok_or("quote")?.messages
+    let taco_sdk::channel::Quoted::Messages(messages) = content.quote.ok_or("quote")?.messages
     else {
         return Err("quoted message".into());
     };
@@ -267,7 +267,7 @@ fn replies_keep_documents_and_nonfile_content_stays_descriptive() -> Result<(), 
         assert_eq!(content.unviewable[0].what, name);
         assert_eq!(
             content.unviewable[0].reason,
-            enco_sdk::types::UnviewableReason::Unsupported
+            taco_sdk::types::UnviewableReason::Unsupported
         );
     }
     Ok(())

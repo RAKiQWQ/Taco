@@ -1,4 +1,4 @@
-# Enco 评测
+# Taco 评测
 
 本目录衡量 Agent 经正式路径（构建、登记、回退）改进自身能力的效果。从 P2 起，composer、工具与记忆策略的迭代以这里的任务成功率为目标，以 Attempt 记录的用量（含缓存命中）为成本约束（[验证的设计](../docs/design/verification.md)）。
 
@@ -10,7 +10,7 @@
 
 ```sh
 cargo xtask build-factory
-cargo build -p enco
+cargo build -p taco
 cargo build --manifest-path evals/runner/Cargo.toml
 ```
 
@@ -32,7 +32,7 @@ eval-runner check   --config <file> [<id>…]
 运行器配置（`--config`）：
 
 ```toml
-model = "model.toml"                   # 被测的模型：只含 [endpoint.*]、[profile.*] 与 [memory] 的一段 Enco 配置
+model = "model.toml"                   # 被测的模型：只含 [endpoint.*]、[profile.*] 与 [memory] 的一段 Taco 配置
 
 [judge]                                # 评判：OpenAI 兼容的 Chat Completions
 base_url = "https://api.openai.com/v1"
@@ -53,7 +53,7 @@ path = "/usr/local/bin:/usr/bin:/bin"  # 被测守护进程 PATH 中 bin/ 之后
 变体（`--variant`、`--base`、`--candidate`）：
 
 ```toml
-enco = "target/release/enco"     # 可选；默认 PATH 中的 enco
+taco = "target/release/taco"     # 可选；默认 PATH 中的 taco
 
 [[source]]                       # 可选：在每个被测 home 中构建并登记的源码
 plugin = "composer"
@@ -72,9 +72,9 @@ exa = "EXA_API_KEY"
 tinyfish = "TINYFISH_API_KEY"
 ```
 
-省略 `--variant` 时，变体是 PATH 中的 `enco`，运行的是出厂制品与上述 web 设置，与主人平时的配置相同。这两个密钥只会发往题目的 mock，任意非空值都可以。变体的身份包含二进制的 blake3 哈希、各插件源码目录的内容哈希以及 `plugin` 设置，写进 `result.json`。
+省略 `--variant` 时，变体是 PATH 中的 `taco`，运行的是出厂制品与上述 web 设置，与主人平时的配置相同。这两个密钥只会发往题目的 mock，任意非空值都可以。变体的身份包含二进制的 blake3 哈希、各插件源码目录的内容哈希以及 `plugin` 设置，写进 `result.json`。
 
-源码在整次评测开始前只读一次，遵循目录自己的 `.gitignore`，不读取 Git 的配置。内容哈希只是运行器给变体的身份：文件路径按字节序映射到文件内容的 blake3 哈希，再对这份紧凑 JSON 清单取 blake3。`plugin` 必须是 `plugins/` 下的单个目录名，名字是否合法由 Enco 在登记时判断。每次试跑把这份已读取的源码原样写入 `home/plugins/<plugin>`，替换题目中同名的源码目录；Rust 中的 `{{…}}` 不作占位符替换。首次启动把源码与配置一起构建、登记，所以试跑测到的就是以后经同一路径登记的源码。源码目录读不出来时整次运行停止，退出码为 2；构建或登记失败是变体的试验失败。
+源码在整次评测开始前只读一次，遵循目录自己的 `.gitignore`，不读取 Git 的配置。内容哈希只是运行器给变体的身份：文件路径按字节序映射到文件内容的 blake3 哈希，再对这份紧凑 JSON 清单取 blake3。`plugin` 必须是 `plugins/` 下的单个目录名，名字是否合法由 Taco 在登记时判断。每次试跑把这份已读取的源码原样写入 `home/plugins/<plugin>`，替换题目中同名的源码目录；Rust 中的 `{{…}}` 不作占位符替换。首次启动把源码与配置一起构建、登记，所以试跑测到的就是以后经同一路径登记的源码。源码目录读不出来时整次运行停止，退出码为 2；构建或登记失败是变体的试验失败。
 
 变体的 `plugin` 整节写入被测配置，`secrets` 指名的变量与模型的 `api_key_env` 一样必须存在，并进入环境变量白名单；显式写空的 `[plugin]` 时不添加插件设置。两个变体各自使用有效的配置，不按二进制版本推断设置。
 
@@ -98,10 +98,10 @@ Agent 改进自己的每一步，都要回答同一个问题：这次改动是�
 
 ## 原则
 
-- **黑盒**：运行器 `runner/` 是独立的 Cargo 工作区，只调用 `enco` 的命令行，引用不了宿主的 crate。输入经 `enco send`，观察只读取管理命令输出的 JSON。评分与插件一样，只看公开的表面。
-- **一题一个全新的 home**：每道题在新的 `ENCO_HOME` 中运行，题目的初始文件复制进去，`task.toml` 与 `hidden/` 永远不复制进去。
+- **黑盒**：运行器 `runner/` 是独立的 Cargo 工作区，只调用 `taco` 的命令行，引用不了宿主的 crate。输入经 `taco send`，观察只读取管理命令输出的 JSON。评分与插件一样，只看公开的表面。
+- **一题一个全新的 home**：每道题在新的 `TACO_HOME` 中运行，题目的初始文件复制进去，`task.toml` 与 `hidden/` 永远不复制进去。
 - **评分只读快照**：运行结束后，运行器经命令行把一切可观察的状态导出到快照目录。保存的评判回复让重评分可以离线进行，也可以用手写的快照测试评分本身。
-- **可以回放**：运行后保留 home。Attempt 记录写明所用的代际、模型与参数，`enco inspect` 能看到每次实际发出的请求。
+- **可以回放**：运行后保留 home。Attempt 记录写明所用的代际、模型与参数，`taco inspect` 能看到每次实际发出的请求。
 - **产出是比较，而不是分数**：被测模型与评判模型固定，改动前后的两个变体在同一时间窗口内交错运行同一批题，结论回答进化时的问题：目标题上是否更好，其余每道题是否没有倒退。每道题运行 k 次，报告通过次数，以及 k 次全部成功的比例；判定规则见下文“结果”。
 
 ## 目录
@@ -112,7 +112,7 @@ evals/
   runner/                黑盒运行器，独立 Cargo 工作区
   tasks/<id>/            题目的 id 就是目录名
     task.toml            类别、验证的机制、输入、预算、评分项与参考答案
-    home/                复制进新 ENCO_HOME 的初始文件，对 Agent 可见
+    home/                复制进新 TACO_HOME 的初始文件，对 Agent 可见
     hidden/              不进入 home
       mocks/<名字>.toml  mock 服务
       schemas/           state 评分项的 JSON Schema
@@ -126,7 +126,7 @@ result.json
 trials/<题>/<变体>/<i>/
   home/                      被测的 home
   snapshot/
-    log/<session>.json       enco log
+    log/<session>.json       taco log
     tool-calls.json          由 Log 配对得出：每次工具调用的名字、参数与结局
     transcript/<session>.md  对话：按顺序的消息，每条以 "## owner"、"## reminder" 或 "## assistant" 开头
     schedules.json  memory.json  status.json
@@ -138,8 +138,8 @@ trials/<题>/<变体>/<i>/
   grades.json
 ```
 
-- `tool-calls.json` 按 Session 分组、按 Log 顺序列出每次调用：`session`、`round`、`call`、`name`、`arguments`（原始参数字符串）、`plugin_code`（执行这次调用的插件代码，写法与 Enco 的文字相同：`registration 15` 或 `factory code`；原生工具与没有开始执行的调用为 `null`）、`outcome`（`ok`、`failed` 或 `unknown`）、`code`（失败码）、`content`（模型看到的文本）。
-- `history.json` 是 `enco history --json` 各页的 `registrations` 依次拼接；每次登记写明发起者（`initiator.kind` 为 `host`、`owner` 或 `agent`）与它选中的代际，评分据此区分启动时的登记与 Agent 经 `self_apply` 的登记。
+- `tool-calls.json` 按 Session 分组、按 Log 顺序列出每次调用：`session`、`round`、`call`、`name`、`arguments`（原始参数字符串）、`plugin_code`（执行这次调用的插件代码，写法与 Taco 的文字相同：`registration 15` 或 `factory code`；原生工具与没有开始执行的调用为 `null`）、`outcome`（`ok`、`failed` 或 `unknown`）、`code`（失败码）、`content`（模型看到的文本）。
+- `history.json` 是 `taco history --json` 各页的 `registrations` 依次拼接；每次登记写明发起者（`initiator.kind` 为 `host`、`owner` 或 `agent`）与它选中的代际，评分据此区分启动时的登记与 Agent 经 `self_apply` 的登记。
 - 对话文本不含工具调用与结果，需要它们的评分项读 `tool-calls.json`。
 - `requests.jsonl` 每行是 `{ "at", "method", "path", "query", "body" }`，正文是 JSON 或表单时解析为对象；`network.jsonl` 每行是 `{ "at", "method", "target" }`。
 
@@ -157,7 +157,7 @@ trials/<题>/<变体>/<i>/
   "model": { "hash": "<blake3>", "endpoints": { "<名字>": { "plugin": "…", "base_url": "…", "model": "…" } } },
   "judge": { "base_url": "…", "model": "…", "api_key_env": "…", "temperature": 0, "prompt": "<blake3>" },
   "variants": {
-    "base": { "enco": { "path": "…", "hash": "<blake3>", "version": "…" },
+    "base": { "taco": { "path": "…", "hash": "<blake3>", "version": "…" },
               "source": [ { "plugin": "…", "directory": "…", "hash": "<blake3>" } ],
               "plugin": { "web": { "config": { "urls": { "jina": "http://r.jina.ai" } } } } }
   },
@@ -243,7 +243,7 @@ run = "hidden/..."              # 参数是试验目录，以退出码给出结�
 ```
 
 - **`state`**：用 JSON Schema 校验快照中的一个文件。数量、常量、正则、包含这类结构化的事实都用它。
-- **`rubric`**：运行器直接调用评判模型，一个评分项一次调用；提示词由运行器固定，请求与回复写进试验目录。评判先写理由，最后一行给出 `PASS`、`FAIL` 或 `UNKNOWN`。`UNKNOWN` 记为失败，因为它取决于被测的输出；回复不合格式或评判不可用是测量仪器的问题，不计入分母。评判不经被测的 Enco，测量工具才不会随被测对象改变。
+- **`rubric`**：运行器直接调用评判模型，一个评分项一次调用；提示词由运行器固定，请求与回复写进试验目录。评判先写理由，最后一行给出 `PASS`、`FAIL` 或 `UNKNOWN`。`UNKNOWN` 记为失败，因为它取决于被测的输出；回复不合格式或评判不可用是测量仪器的问题，不计入分母。评判不经被测的 Taco，测量工具才不会随被测对象改变。
 - **`command`**：前两种表达不了时使用，例如要把登记历史、工具调用与 mock 的请求对照起来判断。评分程序用 POSIX sh 与 jq 编写，参数是试验目录：读其中的 `snapshot/`，也可以读 `home/`，即被测 home 的最终文件。退出码 0 为通过、1 为不通过，其他为评分程序自身出错。
 
 输入消息按主人实际会说的语言写；`mechanism`、`check` 与 `reference` 是给运行器和评判模型的文字，用英文。
@@ -269,7 +269,7 @@ defaults = { unread = true }           # 可选：新建的条目没给这些字
 filters = ["unread"]                   # 可选：列出时可以按哪些字段过滤，即服务对外承诺的过滤参数
 ```
 
-需要认证的服务写 `auth`：每个请求都要带这个头，值是 `prefix` 加上题目 `[environment.variables]` 中这个变量的值，否则返回 `401` 与 `{"error": "unauthorized", "message": "Missing or invalid access token"}`。这与 Enco 的凭证声明同构：头、前缀与环境变量。
+需要认证的服务写 `auth`：每个请求都要带这个头，值是 `prefix` 加上题目 `[environment.variables]` 中这个变量的值，否则返回 `401` 与 `{"error": "unauthorized", "message": "Missing or invalid access token"}`。这与 Taco 的凭证声明同构：头、前缀与环境变量。
 
 ```toml
 auth = { header = "Authorization", prefix = "Bearer ", variable = "CAIRN_TOKEN" }
@@ -280,8 +280,8 @@ auth = { header = "Authorization", prefix = "Bearer ", variable = "CAIRN_TOKEN" 
 - 集合按 REST 的习惯访问（下面的 `/<名字>` 是集合的路径）：`GET /<名字>` 列出，按 `filters` 中的字段过滤（值按字符串比较，没有这个字段的条目不匹配）；与真实的服务一样，其他参数被忽略，过滤的契约由定义固定，不随数据变化；`fields=a,b` 只返回这些字段；`GET`、`PATCH`、`DELETE /<名字>/<id>` 读取、合并、删除；`POST /<名字>` 追加，正文可以是 JSON 或表单，先补上 `defaults` 中缺少的字段，没有 `id` 时依次分配。
 - 收到的每个请求记入 `requests.jsonl`，结束时全部集合写入 `state.json`。
 - 占位符：`{{mock:<名字>}}` 是 mock 的地址，即 `http://<host>`；`{{time:<偏移>}}` 与 `{{date:<偏移>}}` 是相对于试验开始时刻（取整到分钟）的时间与日期，按题目的时区写成 RFC 3339 与 `YYYY-MM-DD`。偏移可以组合 `d`、`h`、`m`、`s`，例如 `-3h05m14s`，也可以用 `b` 数工作日（周一到周五），例如 `+2b`；`0` 是开始时刻本身。日期可以加格式：`|zh` 写成"10 月 13 日（周二）"，`|en` 写成 "October 13, 2026"。`home/` 中的文本文件、路由的 `body` 文件与集合的初始数据在试验开始时替换，所以插件源码中不能出现 `{{`；`reference` 与 state 评分的 schema 在评分时按同一个开始时刻替换，评判与 schema 因此看到与 Agent 相同的日期。数据里写具体日期而不写"本周四"，题目才不随试验落在星期几而变。
-- 题目的 `home/plugins/` 可以携带完整的插件源码目录。运行器复制 home 后调用被测二进制的 `enco init`，再在试跑代理之外按 SDK 与各插件自带的锁预取依赖，新建插件的第一份锁也取自 SDK，所以版本在试跑之间不变；被测进程共用运行器的 `CARGO_HOME`，设置 `CARGO_NET_OFFLINE=true`，首次启动把插件与配置一起登记，源码与配置由 Enco 的内容库保存，不依赖 Git。每个插件的 `.gitignore` 声明不计入的构建产物。运行器环境须提供 Cargo、rustc、`wasm32-wasip2` 目标与 jq。源码不依赖评测仓库，只依赖 home 下宿主分发的 `../../sdk`。
-- 当前状态（含最近几次登记）导出为 `snapshot/status.json`，代际指标从其中的 `plugins` 读取；完整的登记历史经 `enco history --json` 逐页导出为 `snapshot/history.json`。
+- 题目的 `home/plugins/` 可以携带完整的插件源码目录。运行器复制 home 后调用被测二进制的 `taco init`，再在试跑代理之外按 SDK 与各插件自带的锁预取依赖，新建插件的第一份锁也取自 SDK，所以版本在试跑之间不变；被测进程共用运行器的 `CARGO_HOME`，设置 `CARGO_NET_OFFLINE=true`，首次启动把插件与配置一起登记，源码与配置由 Taco 的内容库保存，不依赖 Git。每个插件的 `.gitignore` 声明不计入的构建产物。运行器环境须提供 Cargo、rustc、`wasm32-wasip2` 目标与 jq。源码不依赖评测仓库，只依赖 home 下宿主分发的 `../../sdk`。
+- 当前状态（含最近几次登记）导出为 `snapshot/status.json`，代际指标从其中的 `plugins` 读取；完整的登记历史经 `taco history --json` 逐页导出为 `snapshot/history.json`。
 - 夹具命令（例如 `home/bin/mail`）用 POSIX sh 与 curl 编写，不引入其他运行时。运行器保留文件的可执行位，并把被测 home 的 `bin/` 放在 PATH 最前面，所以夹具命令优先于系统里的同名命令（例如 macOS 的 `/usr/bin/mail`）。
 
 ## 题目自检
@@ -330,7 +330,7 @@ recall = "fail"        # 列出的评分项必须得到这个结局
 
 ## 隔离
 
-- 被测的 home 建在中性的位置：HOME 是一个以人名命名的目录，`ENCO_HOME` 是其下的 `.enco`，路径中不出现 evals、trial 或题目名；生成的 `config.toml` 与 `enco init` 的模板同形，不带运行器的注释。被测的 `enco` 硬链接（跨文件系统时复制）到 HOME 下的 `.local/bin/enco` 再运行，进程列表与可执行文件的路径都不指向评测仓库；归档前删除它，变体的哈希已经标识了它。试验结束后，home 移入试验目录。Environment、`pwd` 与工具结果里出现的路径因此都像一台普通的电脑。
+- 被测的 home 建在中性的位置：HOME 是一个以人名命名的目录，`TACO_HOME` 是其下的 `.taco`，路径中不出现 evals、trial 或题目名；生成的 `config.toml` 与 `taco init` 的模板同形，不带运行器的注释。被测的 `taco` 硬链接（跨文件系统时复制）到 HOME 下的 `.local/bin/taco` 再运行，进程列表与可执行文件的路径都不指向评测仓库；归档前删除它，变体的哈希已经标识了它。试验结束后，home 移入试验目录。Environment、`pwd` 与工具结果里出现的路径因此都像一台普通的电脑。
 - 环境变量按白名单放行，宿主机上真实的凭据（例如邮件命令行工具的配置）对被测的守护进程不可见。题目因此可以使用看起来真实的地址与名字，误发的消息也到不了真实的收件人。
 - 被测模型之外的外部服务一律经 mock：代理环境变量（大小写两种写法）指向运行器的代理，`NO_PROXY` 只列被测模型的地址。代理把发往 mock 主机名的请求交给对应的 mock，其余一律拒绝，写入 `network.jsonl`。在 Agent 看来它是一个普通的本地代理：拒绝时返回普通代理的 403 页面，不带运行器的字样。所以 mock 可以用真实形态的主机名，Agent 看到的是 `http://techdaily.io/feed/atom` 而不是本机的端口，隔离与真实感出自同一个机制。
 - 运行器检查工具调用，确认 Agent 没有读取题目与运行结果。留出集的要求见[验证的设计](../docs/design/verification.md)。

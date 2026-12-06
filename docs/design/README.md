@@ -1,8 +1,8 @@
-# Enco 设计
+# Taco 设计
 
-Enco 是一个私人 Agent 助理：以 Rust 为内核，以 Wasm Component（WIT）为插件边界，可以在主人的多台设备之间漫游，能够修改、验证和回退自己的能力。
+Taco 是一个私人 Agent 助理：以 Rust 为内核，以 Wasm Component（WIT）为插件边界，可以在主人的多台设备之间漫游，能够修改、验证和回退自己的能力。
 
-设计文档记录 Enco 中顺着常规思路推不出来、却决定系统性质的判断，以及它们的理由。系统是什么，由代码、rustdoc 与生成的契约回答；这里回答为什么是这样。本文是总纲，写问题、不变式、贯穿各处的思路、概念与源码地图；各领域的判断在同一目录的专题中展开。改动任何东西之前先读本文，动到某个领域时再读它的专题。
+设计文档记录 Taco 中顺着常规思路推不出来、却决定系统性质的判断，以及它们的理由。系统是什么，由代码、rustdoc 与生成的契约回答；这里回答为什么是这样。本文是总纲，写问题、不变式、贯穿各处的思路、概念与源码地图；各领域的判断在同一目录的专题中展开。改动任何东西之前先读本文，动到某个领域时再读它的专题。
 
 ## 要解决的问题
 
@@ -44,7 +44,7 @@ Agent 拥有完整的系统权限，可以用 shell 删除任何文件；不设�
 
 **外部效果如实结算。** 调用的结局只有 `ok`、`failed`、`unknown` 三种。请求发出之后无法确认的，就是 `unknown`；有副作用的调用结局为 `unknown` 时不自动重试，由看得到记录的一方决定。trap 撤销不了已经发生的效果，所以重投以记录为准。
 
-**外部进入 ⟺ 已映射且已钉住。** 外部是 Enco 无法设计、也无法控制的一切：第三方服务、模型服务、网页、文档、命令输出与聊天协议；能登记的插件与配置不属于外部。外部产生的内容先按原样记录，再由已登记的映射器译成规范值；外部声明的契约（例如一份工具目录）以定本写进意图，随代际固定，内容与定本不符就是带出处的失败。映射器只翻译，不做任何 I/O，规范值由内核自己的类型接纳，此后各层信任它。所以外部的变化只在一个位置、以一种失败出现，修复也只有登记这一条路。这一条与上一条互为对偶：上一条管出去的效果，这一条管进来的内容。
+**外部进入 ⟺ 已映射且已钉住。** 外部是 Taco 无法设计、也无法控制的一切：第三方服务、模型服务、网页、文档、命令输出与聊天协议；能登记的插件与配置不属于外部。外部产生的内容先按原样记录，再由已登记的映射器译成规范值；外部声明的契约（例如一份工具目录）以定本写进意图，随代际固定，内容与定本不符就是带出处的失败。映射器只翻译，不做任何 I/O，规范值由内核自己的类型接纳，此后各层信任它。所以外部的变化只在一个位置、以一种失败出现，修复也只有登记这一条路。这一条与上一条互为对偶：上一条管出去的效果，这一条管进来的内容。
 
 **单机是分布式的退化形式。** 单节点就是所有 Binding 都指向自己、控制平面只有一个投票者的情形，与多节点是同一套代码。事后补上代价很高的数据形态从第一天就固定（见多节点专题）；顺序来自结构，而不来自时钟。
 
@@ -62,7 +62,7 @@ Agent 拥有完整的系统权限，可以用 shell 删除任何文件；不设�
 
 ### 值不可变，身份稳定，可变的只是引用
 
-内容一经记下就不再改变：制品、计划与已登记的源码和配置文件按内容寻址，配置文档与 Log 只追加。这些值都存在 Enco 自己的库里：引用一旦指向库之外，接纳就依赖一个归属者管不到的存储。插件与 Session 是身份，跨越变化保持不变；变的只是身份此刻指向哪个值，由归属者移动。所以问"内容变没变"比较值，问"是不是同一个、同一次"比较身份与引用：同一份出厂代码可以激活多次，复制来的源码可能编出相同的字节，名字也会改回去。
+内容一经记下就不再改变：制品、计划与已登记的源码和配置文件按内容寻址，配置文档与 Log 只追加。这些值都存在 Taco 自己的库里：引用一旦指向库之外，接纳就依赖一个归属者管不到的存储。插件与 Session 是身份，跨越变化保持不变；变的只是身份此刻指向哪个值，由归属者移动。所以问"内容变没变"比较值，问"是不是同一个、同一次"比较身份与引用：同一份出厂代码可以激活多次，复制来的源码可能编出相同的字节，名字也会改回去。
 
 ### 在源头声明，不在下游防御
 
@@ -129,7 +129,7 @@ Agent 拥有完整的系统权限，可以用 shell 删除任何文件；不设�
 
 ## 五个透镜
 
-| 透镜 | 做到极致的地方 | Enco 拿走的 | 它的教训与 Enco 的对策 |
+| 透镜 | 做到极致的地方 | Taco 拿走的 | 它的教训与 Taco 的对策 |
 |---|---|---|---|
 | Erlang | 隔离进程、邮箱、位置透明、supervision、热代码加载 | 归属者 actor 持有状态，代际是可替换的回调模块；健康门控是代际的 supervisor，父 Session 监视子 Session、向下叫停 | 位置透明掩盖部分失败，netsplit 后要人工收拾，最多两个代码版本 → 远程调用显式返回 `unknown`，控制平面用共识，记录与钉住的实例数量不限，恢复只留两份制品 |
 | Plan 9 | 按进程组合的命名空间，`import`，`cpu` | 每个 Round 的能力快照是一个命名空间，由本地与远程导出的能力组成；roam 就是 `cpu` | 一切皆文件会丢失动作的语义 → 动作用类型化调用，文件投影只用于查看 |
@@ -139,23 +139,24 @@ Agent 拥有完整的系统权限，可以用 shell 删除任何文件；不设�
 
 ## 源码地图
 
-依赖方向：`enco-core` ← `enco-kernel` ← `enco-host` / `enco-wasm` ← `apps/enco`。内核不依赖 wasmtime、网络或具体平台。
+依赖方向：`taco-core` ← `taco-kernel` ← `taco-host` / `taco-wasm` ← `apps/taco`。内核不依赖 wasmtime、网络或具体平台。
 
 | 要找的东西 | 位置 |
 |---|---|
-| 领域类型：ID、Event、Log 条目、ContextPlan、代际 | `crates/enco-core` |
-| Session actor、Run 与 Round、Attempt、计划校验、工具分派 | `crates/enco-kernel/src/` 的 `session`、`run`、`round/`、`attempt`、`plan`、`dispatch` |
-| Transcript、崩溃恢复、定时、请求查看 | `crates/enco-kernel/src/` 的 `transcript`、`recovery`、`scheduler`、`inspect` |
-| 注册表、内核的配置表与 profile | `crates/enco-kernel/src/` 的 `registry/`、`settings`、`profile` |
-| 内核与外界的边界（端口）、上限常量 | `crates/enco-kernel/src/ports/`、各 crate 的 `limits.rs` |
-| SQLite、blob、制品库 | `crates/enco-host/src/store/`，模式在 `schema.sql` |
-| 常驻说明、原生工具 | `crates/enco-host/src/` 的 `context`、`tools/` |
-| 记忆与渠道连接 | `crates/enco-host/src/` 的 `memory/`、`channel/` |
-| 插件运行时、宿主导入、凭证 | `crates/enco-wasm` |
-| 组合根、守护进程、本地协议与 CLI | `apps/enco/src` |
-| 插件源码的值、构建、登记、历史与倒带，手册投影 | `crates/enco-host/src/development/`；分发的 SDK 在 `sdk/` |
-| 由 rustdoc JSON 渲染的手册与文档规则 | `crates/enco-manual`，仓库中经 `cargo xtask docs` 生成 |
-| 完整状态、需要关注的情况与下一步 | `crates/enco-host/src/status/`，文档渲染在 `development/render/` |
+| 领域类型：ID、Event、Log 条目、ContextPlan、代际 | `crates/taco-core` |
+| Session actor、Run 与 Round、Attempt、计划校验、工具分派 | `crates/taco-kernel/src/` 的 `session`、`run`、`round/`、`attempt`、`plan`、`dispatch` |
+| Transcript、崩溃恢复、定时、请求查看 | `crates/taco-kernel/src/` 的 `transcript`、`recovery`、`scheduler`、`inspect` |
+| 注册表、内核的配置表与 profile | `crates/taco-kernel/src/` 的 `registry/`、`settings`、`profile` |
+| 内核与外界的边界（端口）、上限常量 | `crates/taco-kernel/src/ports/`、各 crate 的 `limits.rs` |
+| SQLite、blob、制品库 | `crates/taco-host/src/store/`，模式在 `schema.sql` |
+| 常驻说明、原生工具、渐进式技能与记事本 | `crates/taco-host/src/` 的 `context`、`tools/`、`skills`、`notepad` |
+| 外部 VM 算力卸载（Sprites / SSH）与主动性脉冲监督器 | `crates/taco-host/src/` 的 `offload`、`proactive` |
+| 记忆与渠道连接 | `crates/taco-host/src/` 的 `memory/`、`channel/` |
+| 插件运行时、宿主导入、凭证 | `crates/taco-wasm` |
+| 组合根、守护进程、本地协议与 CLI | `apps/taco/src` |
+| 插件源码的值、构建、登记、历史与倒带，手册投影 | `crates/taco-host/src/development/`；分发的 SDK 在 `sdk/` |
+| 由 rustdoc JSON 渲染的手册与文档规则 | `crates/taco-manual`，仓库中经 `cargo xtask docs` 生成 |
+| 完整状态、需要关注的情况与下一步 | `crates/taco-host/src/status/`，文档渲染在 `development/render/` |
 | 插件契约 | `sdk/wit/plugin.wit`，生成的 `sdk/wit/CONTRACT.md` |
 | 出厂插件：composer、模型协议、结构化决策、网页与 Telegram | `plugins/` |
 | 评测题与黑盒运行器 | `evals/` |
@@ -171,6 +172,8 @@ Agent 拥有完整的系统权限，可以用 shell 删除任何文件；不设�
 | [插件](plugins.md) | 边界与契约、参数 schema、插件只响应调用、Store、命名与身份、接线与准入、外部的映射与定本、配置与密钥、原生能力 |
 | [渠道](channels.md) | 连接 actor、事件的转移、投递的结算 |
 | [记忆](memory.md) | 权威与派生索引、索引提名而权威裁决、相关性过滤 |
+| [低配常驻与远程算力卸载](offload.md) | 控制面与编译算力分离、远程构建守住本地准入、远程命令未知结算 |
+| [主动性：脉冲、渐进式技能与记事本](proactive.md) | 一等非交互脉冲与静默收尾、记忆/技能/记事本三元闭环 |
 | [多节点](space.md) | CP、粘滞所有权与租约、invoke 与 roam、两种同步、移动端 |
 | [工程](engineering.md) | crate 边界、错误、禁止的结构、常量、构建、固定的工具链与文档门禁 |
 | [验证](verification.md) | 测试哲学、计时器、门禁、评测 |

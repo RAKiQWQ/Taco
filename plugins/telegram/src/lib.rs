@@ -6,26 +6,26 @@ mod limits;
 mod outgoing;
 mod wire;
 
-use bindings::exports::enco::plugin::{channel, lifecycle};
+use bindings::exports::taco::plugin::{channel, lifecycle};
 use channel::{
     Arrival, Command, Fault, FetchStep, HttpRequest, HttpResponse, Identity, Outgoing, ReadStep,
     Reading,
 };
-use enco_sdk::{
-    channel::{ActivityUpdate, ActivityView},
-    types::Failure,
-};
 use limits::{POLL_SECONDS, POLL_TIMEOUT_MS, READ_TIMEOUT_MS, SEND_TIMEOUT_MS};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use taco_sdk::{
+    channel::{ActivityUpdate, ActivityView},
+    types::Failure,
+};
 use wire::{answer, invalid_response, request};
 
-enco_sdk::export!(channel, Plugin);
+taco_sdk::export!(channel, Plugin);
 struct Plugin;
 
 impl lifecycle::Guest for Plugin {
     fn describe(config: String) -> Result<lifecycle::Description, Failure> {
-        enco_sdk::protocol::empty_config(&config)?;
+        taco_sdk::protocol::empty_config(&config)?;
         Ok(lifecycle::Description {
             summary: "Telegram Bot API messaging".into(),
             config_schema: r#"{"type":"object","additionalProperties":false}"#.into(),

@@ -93,7 +93,7 @@ impl From<TinyfishResult> for Found {
 }
 
 pub(crate) async fn search(config: &Config, input: &str) -> Result<Value, Failure> {
-    let input: Arguments = enco_sdk::parse_arguments(input)?;
+    let input: Arguments = taco_sdk::parse_arguments(input)?;
     // The declaration only offers web_search when at least one engine is configured.
     let engine = input.engine.unwrap_or(config.search[0]);
     if input.query.trim().is_empty() {

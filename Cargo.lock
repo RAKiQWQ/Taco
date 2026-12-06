@@ -939,125 +939,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
-name = "enco"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "clap",
- "dirs",
- "enco-core",
- "enco-host",
- "enco-kernel",
- "enco-wasm",
- "futures-util",
- "iana-time-zone",
- "mimalloc",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "toml",
- "tracing",
- "tracing-subscriber",
- "wasmtime",
- "wiremock",
-]
-
-[[package]]
-name = "enco-core"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "chrono",
- "chrono-tz",
- "schemars",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "ulid",
- "url",
-]
-
-[[package]]
-name = "enco-host"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "enco-core",
- "enco-kernel",
- "enco-manual",
- "ignore",
- "rand",
- "reqwest",
- "rusqlite",
- "schemars",
- "serde",
- "serde_json",
- "similar",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml",
- "tracing",
- "triviumdb",
- "ulid",
- "zstd",
-]
-
-[[package]]
-name = "enco-kernel"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "croner",
- "enco-core",
- "schemars",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "enco-manual"
-version = "0.1.0"
-dependencies = [
- "rustdoc-types",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "enco-wasm"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "enco-core",
- "enco-kernel",
- "futures-util",
- "rand",
- "reqwest",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "tracing",
- "ulid",
- "wasmtime",
- "wasmtime-wasi",
-]
-
-[[package]]
 name = "encoding_rs"
 version = "0.8.42"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2929,6 +2810,126 @@ dependencies = [
 ]
 
 [[package]]
+name = "taco"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "dirs",
+ "futures-util",
+ "iana-time-zone",
+ "mimalloc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "taco-core",
+ "taco-host",
+ "taco-kernel",
+ "taco-wasm",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "wasmtime",
+ "wiremock",
+]
+
+[[package]]
+name = "taco-core"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "chrono",
+ "chrono-tz",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "ulid",
+ "url",
+]
+
+[[package]]
+name = "taco-host"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "ignore",
+ "rand",
+ "reqwest",
+ "rusqlite",
+ "schemars",
+ "serde",
+ "serde_json",
+ "similar",
+ "taco-core",
+ "taco-kernel",
+ "taco-manual",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
+ "triviumdb",
+ "ulid",
+ "wiremock",
+ "zstd",
+]
+
+[[package]]
+name = "taco-kernel"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "croner",
+ "schemars",
+ "serde",
+ "serde_json",
+ "taco-core",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "taco-manual"
+version = "0.1.0"
+dependencies = [
+ "rustdoc-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "taco-wasm"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "rand",
+ "reqwest",
+ "serde_json",
+ "taco-core",
+ "taco-kernel",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "ulid",
+ "wasmtime",
+ "wasmtime-wasi",
+]
+
+[[package]]
 name = "target-lexicon"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4214,8 +4215,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cargo_metadata",
- "enco-manual",
  "serde_json",
+ "taco-manual",
  "toml",
  "wit-parser 0.259.0",
 ]

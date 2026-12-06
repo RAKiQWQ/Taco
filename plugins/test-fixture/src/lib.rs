@@ -1,10 +1,10 @@
 //! Shared tool fixture for source registration, evaluation and cancellation.
-use bindings::exports::enco::plugin::{lifecycle, tools};
-use enco_sdk::types;
+use bindings::exports::taco::plugin::{lifecycle, tools};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use taco_sdk::types;
 
-enco_sdk::export!(tools, Plugin);
+taco_sdk::export!(tools, Plugin);
 
 struct Plugin;
 
@@ -48,13 +48,13 @@ impl tools::Guest for Plugin {
             types::ToolSpec {
                 name: "fixture_echo".into(),
                 description: "Return the given text unchanged.".into(),
-                input_schema: enco_sdk::input_schema::<Echo>().to_string(),
+                input_schema: taco_sdk::input_schema::<Echo>().to_string(),
                 effect: types::Effect::ReadOnly,
             },
             types::ToolSpec {
                 name: "fixture_spin".into(),
                 description: "Keep computing until the invocation is cancelled.".into(),
-                input_schema: enco_sdk::input_schema::<Spin>().to_string(),
+                input_schema: taco_sdk::input_schema::<Spin>().to_string(),
                 effect: types::Effect::SideEffect,
             },
         ]
@@ -62,12 +62,12 @@ impl tools::Guest for Plugin {
 
     async fn call(name: String, input: String) -> types::Outcome {
         match name.as_str() {
-            "fixture_echo" => match enco_sdk::parse_arguments::<Echo>(&input) {
+            "fixture_echo" => match taco_sdk::parse_arguments::<Echo>(&input) {
                 Ok(echo) => types::Outcome::Ok(serde_json::Value::String(echo.text).to_string()),
                 Err(failure) => types::Outcome::Failed(failure),
             },
             "fixture_spin" => {
-                enco_sdk::host::log(enco_sdk::host::LogLevel::Info, "spin entered");
+                taco_sdk::host::log(taco_sdk::host::LogLevel::Info, "spin entered");
                 loop {
                     std::hint::spin_loop();
                 }

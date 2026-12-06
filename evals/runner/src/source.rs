@@ -111,7 +111,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepared_source_keeps_exact_bytes_and_ignores_local_builds() {
-        let root = std::env::temp_dir().join(format!("enco-source-{}", ulid::Ulid::generate()));
+        let root = std::env::temp_dir().join(format!("taco-source-{}", ulid::Ulid::generate()));
         std::fs::create_dir_all(root.join("target")).unwrap();
         std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
         std::fs::write(root.join("Cargo.toml"), "{{literal Rust braces}}").unwrap();

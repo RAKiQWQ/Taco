@@ -2,20 +2,20 @@
 mod request;
 mod response;
 mod stream;
-use bindings::exports::enco::plugin::{completion, lifecycle};
-use enco_sdk::protocol::{
+use bindings::exports::taco::plugin::{completion, lifecycle};
+use serde_json::Value;
+use taco_sdk::protocol::{
     CompleteError, Completion, HttpRequest, HttpResponse, Overflow, Request, Settings, answer,
     stream::post_completion, types::Failure,
 };
-use serde_json::Value;
 
-enco_sdk::export!(completion, Plugin);
+taco_sdk::export!(completion, Plugin);
 
 struct Plugin;
 
 impl lifecycle::Guest for Plugin {
     fn describe(config: String) -> Result<lifecycle::Description, Failure> {
-        enco_sdk::protocol::empty_config(&config)?;
+        taco_sdk::protocol::empty_config(&config)?;
         Ok(lifecycle::Description {
             summary: "OpenAI Responses".into(),
             config_schema: r#"{"type":"object","additionalProperties":false}"#.into(),

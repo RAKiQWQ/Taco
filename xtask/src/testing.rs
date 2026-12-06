@@ -14,16 +14,16 @@ pub fn run(metadata: &[Metadata]) -> Result<()> {
         groups.push(build(manifest, workspace)?.into_iter());
     }
     let documentation = doc_tests(metadata);
-    let enco = metadata[0].target_directory.join("debug/enco");
-    // Each test build writes `enco` anew, and macOS spends about two seconds on the first run
+    let taco = metadata[0].target_directory.join("debug/taco");
+    // Each test build writes `taco` anew, and macOS spends about two seconds on the first run
     // of a new executable; paying it here keeps it out of every test's deadline.
-    super::run(enco.as_str(), &["--version"])?;
+    super::run(taco.as_str(), &["--version"])?;
     // Interleave workspaces so the evaluator's deliberate timeout starts alongside application tests.
     let mut commands = Vec::new();
     while groups.iter().any(|group| group.len() != 0) {
         for group in &mut groups {
             if let Some((name, mut command)) = group.next() {
-                command.env("ENCO_BIN", &enco);
+                command.env("TACO_BIN", &taco);
                 // More threads run more cold plugin builds at once, and their tests miss deadlines.
                 if std::env::var_os("RUST_TEST_THREADS").is_none() {
                     command.env("RUST_TEST_THREADS", "5");

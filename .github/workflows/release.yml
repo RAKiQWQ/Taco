@@ -22,10 +22,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-22.04, asset: enco-linux-x64 } # glibc 2.35 is the oldest supported
-          - { runner: ubuntu-22.04-arm, asset: enco-linux-arm64 }
-          - { runner: macos-latest, asset: enco-macos-arm64 }
-          - { runner: macos-15-intel, asset: enco-macos-x64 } # the last Intel macOS runner
+          - { runner: ubuntu-22.04, asset: taco-linux-x64 } # glibc 2.35 is the oldest supported
+          - { runner: ubuntu-22.04-arm, asset: taco-linux-arm64 }
+          - { runner: macos-latest, asset: taco-macos-arm64 }
+          - { runner: macos-15-intel, asset: taco-macos-x64 } # the last Intel macOS runner
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -42,7 +42,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         # Dependencies come from the last build on main with the same manifests and toolchain;
-        # enco's crates and its fat-LTO link always build. Plugins are separate workspaces, so only
+        # taco's crates and its fat-LTO link always build. Plugins are separate workspaces, so only
         # what they share with the main workspace survives the cache's cleanup.
         with:
           key: ${{ matrix.asset }}
@@ -59,13 +59,13 @@ jobs:
       - name: Build the factory plugins
         run: cargo xtask build-factory
 
-      - name: Build enco
-        run: cargo build --locked --profile dist -p enco
+      - name: Build taco
+        run: cargo build --locked --profile dist -p taco
 
       - name: Package
         run: |
           mkdir -p dist
-          cp target/dist/enco "dist/${{ matrix.asset }}"
+          cp target/dist/taco "dist/${{ matrix.asset }}"
           "dist/${{ matrix.asset }}" --version
 
       - uses: actions/upload-artifact@v6
@@ -90,8 +90,8 @@ jobs:
         run: |
           mkdir -p release
           cp artifacts/* release/
-          chmod +x release/enco-*
-          (cd release && sha256sum enco-* > SHA256SUMS.txt)
+          chmod +x release/taco-*
+          (cd release && sha256sum taco-* > SHA256SUMS.txt)
           ls -l release
 
       - name: Read the workspace version
@@ -118,10 +118,10 @@ jobs:
 
             Linux and macOS:
             ```sh
-            curl -fsSL https://install.enco.sh | sh -s -- --nightly
+            curl -fsSL https://install.taco.sh | sh -s -- --nightly
             ```
 
-            Docker: `ghcr.io/darkatse/enco:edge`. `SHA256SUMS.txt` lists the checksums the install script verifies.
+            Docker: `ghcr.io/darkatse/taco:edge`. `SHA256SUMS.txt` lists the checksums the install script verifies.
           prerelease: true
           overwrite_files: true
           files: release/*
@@ -135,14 +135,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: Enco ${{ github.ref_name }}
+          name: Taco ${{ github.ref_name }}
           body: |
             Linux and macOS:
             ```sh
-            curl -fsSL https://install.enco.sh | sh
+            curl -fsSL https://install.taco.sh | sh
             ```
 
-            Docker: `ghcr.io/darkatse/enco:${{ steps.version.outputs.version }}`. `SHA256SUMS.txt` lists the checksums the install script verifies.
+            Docker: `ghcr.io/darkatse/taco:${{ steps.version.outputs.version }}`. `SHA256SUMS.txt` lists the checksums the install script verifies.
           prerelease: false
           files: release/*
 
@@ -153,22 +153,22 @@ jobs:
       contents: read
       packages: write
     env:
-      GHCR_IMAGE: ghcr.io/darkatse/enco
-      DOCKERHUB_IMAGE: darkatse/enco
+      GHCR_IMAGE: ghcr.io/darkatse/taco
+      DOCKERHUB_IMAGE: darkatse/taco
     steps:
       - uses: actions/checkout@v6
 
       - uses: actions/download-artifact@v4
         with:
           path: dist
-          pattern: enco-linux-*
+          pattern: taco-linux-*
           merge-multiple: true
 
       - name: Name the binaries by Docker platform
         run: |
-          mv dist/enco-linux-x64 dist/enco-amd64
-          mv dist/enco-linux-arm64 dist/enco-arm64
-          chmod +x dist/enco-*
+          mv dist/taco-linux-x64 dist/taco-amd64
+          mv dist/taco-linux-arm64 dist/taco-arm64
+          chmod +x dist/taco-*
 
       - name: Check for a Docker Hub token
         id: dockerhub
@@ -199,7 +199,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=sha-
           labels: |
-            org.opencontainers.image.title=Enco
+            org.opencontainers.image.title=Taco
             org.opencontainers.image.description=A personal agent that runs on your own machines
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.licenses=Apache-2.0

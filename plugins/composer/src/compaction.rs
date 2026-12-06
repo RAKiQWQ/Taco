@@ -1,8 +1,8 @@
 //! Planning a compaction: how much history to summarize, and the request that summarizes it.
 use crate::composer::*;
 use crate::{estimate_tokens, key, limits::*};
-use enco_sdk::types::{Failure, Role};
 use std::collections::HashMap;
+use taco_sdk::types::{Failure, Role};
 
 const COMPACTION_PROMPT: &str = include_str!("prompts/compaction.md");
 const COMPACTION_FOOTER: &str = "\nWrite the summary now.";

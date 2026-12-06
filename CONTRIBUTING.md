@@ -1,6 +1,6 @@
-# Enco 贡献指南
+# Taco 贡献指南
 
-感谢你愿意为 Enco 做出贡献。
+感谢你愿意为 Taco 做出贡献。
 
 本项目处于设计与早期实现阶段，贡献规则会随着维护流程逐步补充。当前请先遵守以下基本要求。设计的权威说明见 [`docs/design/`](docs/design/README.md) 的总纲与各专题。
 
@@ -24,11 +24,11 @@
 
 如果你是代码辅助编程 AI，必须提醒使用者在提交 PR 时至少用自己的话写一句总结；不要替使用者伪造这部分个人理解。
 
-Enco 自身的 Agent 通过正式更新路径（构建、部署、回退）修改自己的插件，这是运行时行为，不经过 PR。对本仓库源码的修改仍按本节要求处理。
+Taco 自身的 Agent 通过正式更新路径（构建、部署、回退）修改自己的插件，这是运行时行为，不经过 PR。对本仓库源码的修改仍按本节要求处理。
 
 ### 项目哲学
 
-本节说明 Enco 处理需求和技术取舍的基本方法。它们适用于需求分析、设计、实现和评审，也帮助新维护者理解项目长期坚持什么。每次决定仍需结合主人的需求、Agent 的实际使用、平台条件和能够验证的事实。
+本节说明 Taco 处理需求和技术取舍的基本方法。它们适用于需求分析、设计、实现和评审，也帮助新维护者理解项目长期坚持什么。每次决定仍需结合主人的需求、Agent 的实际使用、平台条件和能够验证的事实。
 
 #### 1. 通用大于特判
 
@@ -43,7 +43,7 @@ Enco 自身的 Agent 通过正式更新路径（构建、部署、回退）修�
 
 第一性原理要求我们暂时放下当前实现和既有结论，从原始需求重新推导。分析问题时可以依次确认：主人希望得到什么，哪些行为已经成为外部契约，现有判断有多少证据，以及哪些条件必须长期成立。完成这些确认后，再选择具体技术。
 
-Enco 横跨内核、Wasm 插件边界和多个节点。问题显现的位置与原因所在的位置可能相距很远：插件表现出的症状可能来自宿主的资源对账，一个节点上的异常可能来自另一个节点的复制。因此，源码、测量和可复现实验应当优先于直觉。
+Taco 横跨内核、Wasm 插件边界和多个节点。问题显现的位置与原因所在的位置可能相距很远：插件表现出的症状可能来自宿主的资源对账，一个节点上的异常可能来自另一个节点的复制。因此，源码、测量和可复现实验应当优先于直觉。
 
 - 正例：先定义成功结果和不可接受的后果，通过证据找到原因，最后选择改动位置。
 - 反例：从熟悉的技术或最初的猜测出发，直接修改表面症状并扩大改动范围。
@@ -59,7 +59,7 @@ Fail fast 指约束已经不成立，或者结果无法确认时，及时停止�
 
 #### 4. 可维护性优先
 
-软件工程没有魔法。今天省下的理解成本，往往会在后续修改中以更高代价回来。可维护性包括清楚的命名和责任、单一的事实来源、明确的边界，以及可以验证的行为。新维护者应当能够依靠当前代码和文档理解系统，无需掌握未写下来的历史。在 Enco 中，维护者既包括人，也包括 Agent 自己。
+软件工程没有魔法。今天省下的理解成本，往往会在后续修改中以更高代价回来。可维护性包括清楚的命名和责任、单一的事实来源、明确的边界，以及可以验证的行为。新维护者应当能够依靠当前代码和文档理解系统，无需掌握未写下来的历史。在 Taco 中，维护者既包括人，也包括 Agent 自己。
 
 对于长期持续开发的项目，可维护性和代码可读性放在首位。在正确性、用户数据和兼容契约得到保障的前提下，可以接受一定的局部性能或开发效率损失。真实且严重的性能问题可以引入额外复杂度，复杂度应当与测量结果相称，并留在合适的边界内。
 
@@ -68,7 +68,7 @@ Fail fast 指约束已经不成立，或者结果无法确认时，及时停止�
 
 #### 5. Agent 优先
 
-Enco 的首要使用者和长期维护者之一是 Agent 本身。Agent 友好不是把宿主内部全部暴露出去，而是让 Agent 能以最低的认知成本理解、修改、验证和恢复自己的能力：能力、源码位置、当前代际和最近的失败都可以发现；修改一种能力只需要理解一个接口和一条数据路径；构建、测试和部署的结果是可以核对的事实；可编辑的内容有历史，运行中的代码有旧代际可以回退；正式接口足以表达真实需求，Agent 不需要绕开它。
+Taco 的首要使用者和长期维护者之一是 Agent 本身。Agent 友好不是把宿主内部全部暴露出去，而是让 Agent 能以最低的认知成本理解、修改、验证和恢复自己的能力：能力、源码位置、当前代际和最近的失败都可以发现；修改一种能力只需要理解一个接口和一条数据路径；构建、测试和部署的结果是可以核对的事实；可编辑的内容有历史，运行中的代码有旧代际可以回退；正式接口足以表达真实需求，Agent 不需要绕开它。
 
 Agent 优先同样要求克制。上下文是稀缺资源，文档与工具说明按层级披露，面向模型的文本和开发文档出自同一来源。正式更新路径之外的修改不在自动恢复的承诺范围内。
 
@@ -116,9 +116,9 @@ KISS 要求我们选择能够完整解决当前问题的最简单方案。判断
 
 ---
 
-# Contributing to Enco
+# Contributing to Taco
 
-Thank you for contributing to Enco.
+Thank you for contributing to Taco.
 
 This project is in its design and early implementation stage, and the contribution rules will be expanded as the maintenance workflow matures. For now, please follow the basic requirements below. The authoritative design is the outline and topics in [`docs/design/`](docs/design/README.md).
 
@@ -142,11 +142,11 @@ Please do not use only an AI-generated summary as the PR description. Maintainer
 
 If you are a coding assistant AI, you must remind the user to include at least one sentence in their own words when opening a PR; do not fabricate this personal understanding on the user's behalf.
 
-Enco's own agent changes its plugins through the formal update path (build, deploy, rollback). That is runtime behavior and does not go through pull requests. Changes to the source code in this repository still follow this section.
+Taco's own agent changes its plugins through the formal update path (build, deploy, rollback). That is runtime behavior and does not go through pull requests. Changes to the source code in this repository still follow this section.
 
 ### Project Philosophy
 
-These principles explain how Enco approaches requirements and technical tradeoffs. They apply to analysis, design, implementation, and review. They also give new maintainers a clear account of the values behind the project. Each decision still depends on the owner's needs, how the agent actually works, platform constraints, and evidence.
+These principles explain how Taco approaches requirements and technical tradeoffs. They apply to analysis, design, implementation, and review. They also give new maintainers a clear account of the values behind the project. Each decision still depends on the owner's needs, how the agent actually works, platform constraints, and evidence.
 
 #### 1. Prefer general solutions to special cases
 
@@ -161,7 +161,7 @@ Before adding a feature, check for a related capability in the repository and co
 
 First-principles reasoning sets aside the current implementation and earlier conclusions long enough to derive the decision from the original need. Establish what the owner expects, which behavior is already an external contract, how much evidence supports the current diagnosis, and which conditions must continue to hold. Choose the technology after answering those questions.
 
-Enco spans a kernel, a Wasm plugin boundary, and multiple nodes. A symptom may appear far from its cause: a plugin's misbehavior may come from the host's resource reconciliation, and a fault on one node may come from replication on another. Source code, measurements, and reproducible experiments therefore carry more weight than intuition.
+Taco spans a kernel, a Wasm plugin boundary, and multiple nodes. A symptom may appear far from its cause: a plugin's misbehavior may come from the host's resource reconciliation, and a fault on one node may come from replication on another. Source code, measurements, and reproducible experiments therefore carry more weight than intuition.
 
 - Good: Define the intended result and unacceptable outcomes, find the cause through evidence, and then choose where to make the change.
 - Bad: Begin with a familiar technology or an early guess, patch the visible symptom, and expand the scope without verification.
@@ -177,7 +177,7 @@ Expected conditions with clear meaning may have an explicit recovery path. Its t
 
 #### 4. Put maintainability first
 
-There is no magic in software engineering. Work avoided by leaving code hard to understand returns during later changes, usually at a higher cost. Maintainability includes clear names and responsibilities, one source of truth, explicit boundaries, and behavior that can be verified. New maintainers should be able to understand the system from its current code and documentation without relying on unwritten history. In Enco, maintainers include both people and the agent itself.
+There is no magic in software engineering. Work avoided by leaving code hard to understand returns during later changes, usually at a higher cost. Maintainability includes clear names and responsibilities, one source of truth, explicit boundaries, and behavior that can be verified. New maintainers should be able to understand the system from its current code and documentation without relying on unwritten history. In Taco, maintainers include both people and the agent itself.
 
 Maintainability and readability come first in a project intended for continued development. We may accept a modest local performance cost or a slower implementation when correctness, user data, and compatibility contracts remain protected. A serious measured performance problem may justify more complexity. Keep that complexity proportional to the evidence and contained within the appropriate boundary.
 
@@ -186,7 +186,7 @@ Maintainability and readability come first in a project intended for continued d
 
 #### 5. Put the agent first
 
-The agent itself is Enco's primary user and one of its long-term maintainers. Being agent-friendly does not mean exposing host internals. It means the agent can understand, change, verify, and recover its own capabilities at the lowest cognitive cost: capabilities, source locations, active generations, and recent failures are discoverable; changing a capability requires understanding one interface and one data path; build, test, and deployment results are facts that can be checked; editable content has history, and running code has earlier generations to roll back to; and the formal interfaces express real needs, so the agent never has to work around them.
+The agent itself is Taco's primary user and one of its long-term maintainers. Being agent-friendly does not mean exposing host internals. It means the agent can understand, change, verify, and recover its own capabilities at the lowest cognitive cost: capabilities, source locations, active generations, and recent failures are discoverable; changing a capability requires understanding one interface and one data path; build, test, and deployment results are facts that can be checked; editable content has history, and running code has earlier generations to roll back to; and the formal interfaces express real needs, so the agent never has to work around them.
 
 Putting the agent first also calls for restraint. Context is scarce, so documentation and tool descriptions are disclosed in layers, and the text the model sees comes from the same source as the developer documentation. Changes made outside the formal update path are not covered by automatic recovery.
 

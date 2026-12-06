@@ -1,6 +1,6 @@
 //! The part of the system prompt that explains unavailable capabilities, safe mode and recovery.
 use crate::composer::{ComposeInput, SafeMode};
-use enco_sdk::types::Failure;
+use taco_sdk::types::Failure;
 
 /// Explain unavailable capabilities, safe mode and recovery, and why a later reply model answers.
 ///

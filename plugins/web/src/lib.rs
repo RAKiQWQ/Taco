@@ -4,12 +4,12 @@ mod fetch;
 mod http;
 mod search;
 
-use bindings::exports::enco::plugin::{lifecycle, tools};
+use bindings::exports::taco::plugin::{lifecycle, tools};
 use config::{Config, Engine};
-use enco_sdk::{host, types};
 use serde_json::json;
+use taco_sdk::{host, types};
 
-enco_sdk::export!(tools, Plugin);
+taco_sdk::export!(tools, Plugin);
 
 struct Plugin;
 
@@ -61,7 +61,7 @@ fn definitions(config: &Config) -> Vec<types::ToolSpec> {
     let mut tools = vec![types::ToolSpec {
         name: "web_fetch".into(),
         description: format!("Read a web page through Jina Reader. {fallback} {CONTENT_RULE}"),
-        input_schema: enco_sdk::input_schema::<fetch::Arguments>().to_string(),
+        input_schema: taco_sdk::input_schema::<fetch::Arguments>().to_string(),
         effect: types::Effect::ReadOnly,
     }];
     if let Some(default) = config.search.first() {
@@ -79,7 +79,7 @@ fn definitions(config: &Config) -> Vec<types::ToolSpec> {
 /// engines and the first as its default; one engine leaves nothing to choose, so `engine` is
 /// left out.
 fn search_schema(engines: &[Engine]) -> String {
-    let mut schema = enco_sdk::input_schema::<search::Arguments>();
+    let mut schema = taco_sdk::input_schema::<search::Arguments>();
     let names: Vec<_> = engines.iter().map(|engine| engine.name()).collect();
     let properties = &mut schema["properties"];
     if let [default, _, ..] = names.as_slice() {

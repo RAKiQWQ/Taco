@@ -39,8 +39,8 @@ fn quote_locator(segments: Value, direct: bool) -> Result<String, String> {
     let Action::Message(content) = &reading.messages[0].action else {
         return Err("message".into());
     };
-    let Some(enco_sdk::channel::Quote {
-        messages: enco_sdk::channel::Quoted::Fetch(locator),
+    let Some(taco_sdk::channel::Quote {
+        messages: taco_sdk::channel::Quoted::Fetch(locator),
         ..
     }) = &content.quote
     else {
@@ -190,7 +190,7 @@ fn forwarded_input_keeps_valid_siblings_and_stops_at_the_request_limit() -> Resu
         8
     );
     assert!(messages.iter().any(|message| message.unviewable.iter().any(|part|
-        matches!(&part.reason, enco_sdk::types::UnviewableReason::Unavailable(reason) if reason.contains("8-request limit")))));
+        matches!(&part.reason, taco_sdk::types::UnviewableReason::Unavailable(reason) if reason.contains("8-request limit")))));
     assert!(messages.iter().any(|message| {
         message
             .unviewable

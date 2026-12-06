@@ -7,24 +7,24 @@ mod outgoing;
 mod quote;
 mod wire;
 
-use bindings::exports::enco::plugin::{channel, lifecycle};
+use bindings::exports::taco::plugin::{channel, lifecycle};
 use channel::{
     Arrival, Command, Fault, FetchStep, HttpRequest, HttpResponse, Identity, Outgoing, ReadStep,
     Reading,
 };
-use enco_sdk::{
+use serde::Deserialize;
+use serde_json::json;
+use taco_sdk::{
     channel::{ActivityUpdate, ActivityView},
     types::Failure,
 };
-use serde::Deserialize;
-use serde_json::json;
 
-enco_sdk::export!(channel, Plugin);
+taco_sdk::export!(channel, Plugin);
 struct Plugin;
 
 impl lifecycle::Guest for Plugin {
     fn describe(config: String) -> Result<lifecycle::Description, Failure> {
-        enco_sdk::protocol::empty_config(&config)?;
+        taco_sdk::protocol::empty_config(&config)?;
         Ok(lifecycle::Description {
             summary: "OneBot v11 messaging through SnowLuma".into(),
             config_schema: r#"{"type":"object","additionalProperties":false}"#.into(),

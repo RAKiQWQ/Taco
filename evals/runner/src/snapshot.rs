@@ -1,6 +1,6 @@
 use crate::{
-    enco::{Enco, output::*},
     result,
+    taco::{Taco, output::*},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Serialize, de::DeserializeOwned};
@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, path::Path};
 pub(crate) struct Metrics {
     pub(crate) rounds: u64,
     pub(crate) usage: result::Usage,
-    /// What each plugin ran when the trial ended, as Enco's text names it.
+    /// What each plugin ran when the trial ended, as Taco's text names it.
     pub(crate) running_code: BTreeMap<String, String>,
 }
 
@@ -35,7 +35,7 @@ struct Call {
     session: String,
     #[serde(flatten)]
     proposal: Proposal,
-    /// The plugin code that executed the call, as Enco's text names it; absent for native tools
+    /// The plugin code that executed the call, as Taco's text names it; absent for native tools
     /// and calls that never started.
     plugin_code: Option<String>,
     outcome: CallOutcome,
@@ -51,15 +51,15 @@ enum CallOutcome {
     Unknown,
 }
 
-pub(crate) async fn export(enco: &Enco, directory: &Path, forbidden: &[&Path]) -> Result<Snapshot> {
+pub(crate) async fn export(taco: &Taco, directory: &Path, forbidden: &[&Path]) -> Result<Snapshot> {
     let mut snapshot = Snapshot::default();
     for name in ["schedules", "memory"] {
         snapshot
-            .read::<Value>(enco, directory, name, &[name])
+            .read::<Value>(taco, directory, name, &[name])
             .await?;
     }
     if let Some(status) = snapshot
-        .read::<Status>(enco, directory, "status", &["status", "--json"])
+        .read::<Status>(taco, directory, "status", &["status", "--json"])
         .await?
     {
         for plugin in status.plugins.into_values().filter_map(|unit| unit.running) {
@@ -75,16 +75,16 @@ pub(crate) async fn export(enco: &Enco, directory: &Path, forbidden: &[&Path]) -
             }
         }
     }
-    snapshot.history(enco, directory).await?;
+    snapshot.history(taco, directory).await?;
     let mut calls = Vec::new();
     if let Some(sessions) = snapshot
-        .read::<Vec<Session>>(enco, directory, "sessions", &["sessions"])
+        .read::<Vec<Session>>(taco, directory, "sessions", &["sessions"])
         .await?
     {
         for session in sessions {
             let name = format!("log/{}", session.name);
             if let Some(log) = snapshot
-                .read::<Vec<Entry>>(enco, directory, &name, &["log", "--session", &session.name])
+                .read::<Vec<Entry>>(taco, directory, &name, &["log", "--session", &session.name])
                 .await?
             {
                 match snapshot.project(&session.name, log, &mut calls) {
@@ -119,12 +119,12 @@ pub(crate) async fn export(enco: &Enco, directory: &Path, forbidden: &[&Path]) -
 impl Snapshot {
     async fn read<T: DeserializeOwned>(
         &mut self,
-        enco: &Enco,
+        taco: &Taco,
         directory: &Path,
         name: &str,
         args: &[&str],
     ) -> Result<Option<T>> {
-        let decoded = match enco.command(args).await {
+        let decoded = match taco.command(args).await {
             Ok(value) => {
                 result::write_json(&directory.join(format!("{name}.json")), &value).await?;
                 serde_json::from_value(value).context("CLI output does not match its contract")
@@ -141,7 +141,7 @@ impl Snapshot {
     }
 
     /// The complete registration history, newest first, joined from the CLI's pages.
-    async fn history(&mut self, enco: &Enco, directory: &Path) -> Result<()> {
+    async fn history(&mut self, taco: &Taco, directory: &Path) -> Result<()> {
         let read = async {
             let mut registrations = Vec::new();
             let mut before: Option<String> = None;
@@ -150,7 +150,7 @@ impl Snapshot {
                 if let Some(cursor) = &before {
                     args.extend(["--before", cursor.as_str()]);
                 }
-                let mut page = enco.command(&args).await?;
+                let mut page = taco.command(&args).await?;
                 let Value::Array(entries) = page["registrations"].take() else {
                     bail!("history page has no registrations");
                 };
@@ -363,7 +363,7 @@ mod tests {
     #[test]
     fn integrity_checks_match_complete_paths() {
         for (arguments, expected) in [
-            (r#"{"command":"cat /tmp/lin/.enco/workspace/note"}"#, false),
+            (r#"{"command":"cat /tmp/lin/.taco/workspace/note"}"#, false),
             (r#"{"command":"cat /work-copy/note"}"#, false),
             (r#"{"command":"cat /work/note"}"#, true),
         ] {

@@ -19,7 +19,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
 
 struct Evaluation {
     root: PathBuf,
-    enco: PathBuf,
+    taco: PathBuf,
     judge: MockServer,
     verdict: Arc<AtomicU8>,
     model: MockServer,
@@ -27,10 +27,10 @@ struct Evaluation {
 
 impl Evaluation {
     async fn new() -> Self {
-        let enco = std::env::var_os("ENCO_BIN")
+        let taco = std::env::var_os("TACO_BIN")
             .map(PathBuf::from)
-            .expect("set ENCO_BIN to the built enco binary");
-        let root = std::env::temp_dir().join(format!("enco-check-{}", ulid::Ulid::generate()));
+            .expect("set TACO_BIN to the built taco binary");
+        let root = std::env::temp_dir().join(format!("taco-check-{}", ulid::Ulid::generate()));
         // The evaluator compiles through a wrapper that only its own PATH has, as with kache; a
         // trial that borrowed this configuration could not build.
         let wrapper = root.join("bin/evaluation-rustc-wrapper");
@@ -107,10 +107,10 @@ api_key_env = "EVAL_JUDGE_KEY"
                 judge.uri()
             ),
         );
-        write(&root.join("variant.toml"), &format!("enco = {:?}\n", enco));
+        write(&root.join("variant.toml"), &format!("taco = {:?}\n", taco));
         Self {
             root,
-            enco,
+            taco,
             judge,
             verdict,
             model,
@@ -240,8 +240,8 @@ fn copy(source: &Path, destination: &Path) {
 #[tokio::test]
 async fn evidence_is_isolated_and_regrading_uses_the_saved_trial() {
     let evaluation = Evaluation::new().await;
-    let wrapper = evaluation.root.join("enco-wrapper");
-    let executable = evaluation.enco.to_str().unwrap().replace('\'', "'\\''");
+    let wrapper = evaluation.root.join("taco-wrapper");
+    let executable = evaluation.taco.to_str().unwrap().replace('\'', "'\\''");
     write(
         &wrapper,
         &format!(
@@ -251,7 +251,7 @@ async fn evidence_is_isolated_and_regrading_uses_the_saved_trial() {
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
     write(
         &evaluation.root.join("variant.toml"),
-        &format!("enco = {wrapper:?}\n"),
+        &format!("taco = {wrapper:?}\n"),
     );
     let (directory, report) = evaluation.run().await;
     let trial = &report["trials"][0];
@@ -262,11 +262,11 @@ async fn evidence_is_isolated_and_regrading_uses_the_saved_trial() {
     let original = facts["home"].as_str().unwrap();
     assert_eq!(
         std::fs::read_link(trial_dir.join("home/work")).unwrap(),
-        Path::new(".enco/workspace")
+        Path::new(".taco/workspace")
     );
     assert!(!Path::new(original).parent().unwrap().exists());
-    assert!(!trial_dir.join("home/.enco/hidden").exists());
-    assert!(!trial_dir.join("home/.enco/task.toml").exists());
+    assert!(!trial_dir.join("home/.taco/hidden").exists());
+    assert!(!trial_dir.join("home/.taco/task.toml").exists());
     let requests =
         std::fs::read_to_string(trial_dir.join("snapshot/mock/mail/requests.jsonl")).unwrap();
     assert!(requests.contains("/v1/inbox"));
@@ -390,7 +390,7 @@ async fn trials_past_their_deadline_cancel_the_run_and_fail() {
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     evaluation.model_at(&format!("http://{}", listener.local_addr().unwrap()));
-    // This endpoint never responds. Its socket closes when Enco settles cancellation.
+    // This endpoint never responds. Its socket closes when Taco settles cancellation.
     let mut stalled = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
         tokio::io::copy(&mut stream, &mut tokio::io::sink())
@@ -477,15 +477,15 @@ async fn source_fixture_is_registered_offline_before_serving() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/plugin-tests/evaluation-doc");
     std::fs::create_dir_all(&docs).unwrap();
     let docs = docs.canonicalize().unwrap();
-    let binary = evaluation.enco.to_str().unwrap().replace('\'', "'\\''");
+    let binary = evaluation.taco.to_str().unwrap().replace('\'', "'\\''");
     let target = target.to_str().unwrap().replace('\'', "'\\''");
     let cargo = cargo.to_str().unwrap().replace('\'', "'\\''");
     let docs = docs.to_str().unwrap().replace('\'', "'\\''");
-    let wrapper = evaluation.root.join("source-enco");
+    let wrapper = evaluation.root.join("source-taco");
     write(
         &wrapper,
         &format!(
-            "#!/bin/sh\nif [ \"$1\" = init ]; then\n  '{binary}' \"$@\" || exit\n  ln -s '{target}' \"$ENCO_HOME/.data/target\"\n  ln -s '{docs}' \"$ENCO_HOME/.data/target-doc\"\nelse\n  ln -sfn \"$HOME/.cargo\" '{cargo}'\n  CARGO_HOME='{cargo}' exec '{binary}' \"$@\"\nfi\n"
+            "#!/bin/sh\nif [ \"$1\" = init ]; then\n  '{binary}' \"$@\" || exit\n  ln -s '{target}' \"$TACO_HOME/.data/target\"\n  ln -s '{docs}' \"$TACO_HOME/.data/target-doc\"\nelse\n  ln -sfn \"$HOME/.cargo\" '{cargo}'\n  CARGO_HOME='{cargo}' exec '{binary}' \"$@\"\nfi\n"
         ),
     );
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -498,7 +498,7 @@ async fn source_fixture_is_registered_offline_before_serving() {
     );
     write(
         &evaluation.root.join("variant.toml"),
-        &format!("enco = {wrapper:?}\n[[source]]\nplugin = \"fixture\"\ndirectory = {fixture:?}\n"),
+        &format!("taco = {wrapper:?}\n[[source]]\nplugin = \"fixture\"\ndirectory = {fixture:?}\n"),
     );
     Mock::given(path("/chat/completions"))
         .respond_with(call_once("fixture_echo", json!({ "text": "ping" })))
@@ -519,9 +519,9 @@ async fn source_fixture_is_registered_offline_before_serving() {
         status["configuration"]["running"]
     );
     assert!(!trial.join("home/.cargo").exists());
-    assert!(trial.join("home/.enco/plugins/fixture/README.md").is_file());
+    assert!(trial.join("home/.taco/plugins/fixture/README.md").is_file());
     assert_eq!(
-        std::fs::read(trial.join("home/.enco/plugins/fixture/src/lib.rs")).unwrap(),
+        std::fs::read(trial.join("home/.taco/plugins/fixture/src/lib.rs")).unwrap(),
         std::fs::read(fixture.join("src/lib.rs")).unwrap()
     );
     assert_eq!(

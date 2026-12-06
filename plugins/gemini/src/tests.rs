@@ -1,9 +1,9 @@
 use super::{Plugin, completion::Guest as _, request, response};
-use enco_sdk::protocol::{
+use serde_json::{Value, json};
+use taco_sdk::protocol::{
     CompleteError, Completion, HttpResponse, Request, Settings, StopReason,
     types::{Failure, Image, ImageFormat, Message, Part, Role, ToolResult},
 };
-use serde_json::{Value, json};
 
 mod samples;
 
@@ -285,7 +285,7 @@ fn requests_stream_unless_the_owner_turns_it_off() -> Result<(), Failure> {
     assert_eq!(whole.url, "/models/configured-model:generateContent");
     assert!(whole.idle_timeout_ms.is_none());
     let body: Value = serde_json::from_slice(whole.body.as_deref().unwrap_or_default())
-        .map_err(|e| enco_sdk::protocol::bad(e.to_string()))?;
+        .map_err(|e| taco_sdk::protocol::bad(e.to_string()))?;
     assert!(body.get("stream").is_none());
     Ok(())
 }

@@ -1,6 +1,6 @@
 //! Measured prefixes, compaction thresholds and owner-requested compaction follow one planning path.
 use super::*;
-use enco_sdk::types::Usage;
+use taco_sdk::types::Usage;
 
 /// `count` ended Runs of one Round each, an input of `bytes` and a short reply, then the input
 /// that starts the Round being composed.

@@ -1,0 +1,64 @@
+# Recommended configuration for running Taco on a 1 vCPU / 1 GiB RAM VPS while
+# offloading Rust/Wasm plugin builds and heavy shell jobs to Fly.io Sprites.
+
+[owner]
+timezone = "Asia/Shanghai"
+
+[endpoint.chat]
+plugin = "deepseek"
+base_url = "https://api.deepseek.com"
+model = "deepseek-chat"
+api_key_env = "DEEPSEEK_KEY"
+window_tokens = 128000
+max_output_tokens = 8192
+
+[profile.default]
+reply = ["chat"]
+compaction = ["chat"]
+
+[endpoint.embed]
+plugin = "openai-compatible"
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+model = "gemini-embedding-001"
+dimensions = 768
+api_key_env = "GEMINI_KEY"
+options = { dimensions = 768 }
+
+[memory]
+embedding = "embed"
+
+[run]
+max_rounds = 24
+
+# External VM offload: no local `rustup` or `cargo` needed on the 1c1g host.
+# Export SPRITES_TOKEN before running `taco serve` / `taco apply`.
+[offload]
+build = "remote"
+shell = true
+
+[offload.backend]
+kind = "sprites"
+sprite = "taco-builder"
+token_env = "SPRITES_TOKEN"
+api_url = "https://api.sprites.dev"
+work_dir = "/var/tmp/taco-offload"
+auto_create = true
+auto_bootstrap_toolchain = true
+
+# Alternative: offload to any reachable Linux machine over OpenSSH.
+# [offload.backend]
+# kind = "ssh"
+# destination = "builder@10.0.0.5"
+# port = 22
+# identity_file = "/home/taco/.ssh/id_ed25519"
+# work_dir = "/var/tmp/taco-offload"
+# auto_bootstrap_toolchain = true
+
+# Idle-gated autonomous pulses and self-curation (silent via `reply_skip` when quiet).
+[proactive]
+enabled = true
+session = "main"
+pulse_interval_minutes = 30
+min_idle_minutes = 10
+curate_interval_hours = 12
+quiet_hours = "23:00-08:00"

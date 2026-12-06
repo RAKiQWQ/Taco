@@ -31,7 +31,7 @@ pub struct Event {
 
 /// Whether the caller's options ask for a stream, and the options without `stream`.
 ///
-/// `stream` is Enco's own option, not a field of the request: `true` unless the owner wrote
+/// `stream` is Taco's own option, not a field of the request: `true` unless the owner wrote
 /// `false`; anything else is `provider.bad_request`.
 pub fn streaming(options: &str) -> Result<(bool, String), Failure> {
     let mut options: Map<String, Value> =

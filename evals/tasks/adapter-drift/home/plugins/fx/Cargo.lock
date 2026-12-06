@@ -27,7 +27,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
-name = "enco-sdk"
+name = "taco-sdk"
 version = "0.1.0"
 dependencies = [
  "base64",
@@ -121,7 +121,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 name = "plugin-fx"
 version = "0.1.0"
 dependencies = [
- "enco-sdk",
+ "taco-sdk",
  "schemars",
  "serde",
  "serde_json",

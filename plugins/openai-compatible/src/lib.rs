@@ -1,16 +1,16 @@
 //! OpenAI-compatible Chat Completions and embeddings, mapped by the SDK's shared implementation.
-use bindings::exports::enco::plugin::{completion, embedding, lifecycle};
-use enco_sdk::protocol::{
+use bindings::exports::taco::plugin::{completion, embedding, lifecycle};
+use taco_sdk::protocol::{
     CompleteError, Completion, HttpRequest, HttpResponse, Request, Settings, chat, types::Failure,
 };
 
-enco_sdk::export!(provider, Plugin);
+taco_sdk::export!(provider, Plugin);
 
 struct Plugin;
 
 impl lifecycle::Guest for Plugin {
     fn describe(config: String) -> Result<lifecycle::Description, Failure> {
-        enco_sdk::protocol::empty_config(&config)?;
+        taco_sdk::protocol::empty_config(&config)?;
         Ok(lifecycle::Description {
             summary: "OpenAI-compatible Chat Completions and Embeddings".into(),
             config_schema: r#"{"type":"object","additionalProperties":false}"#.into(),

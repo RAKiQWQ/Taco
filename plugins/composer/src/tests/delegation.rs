@@ -1,5 +1,5 @@
 use super::*;
-use enco_sdk::types::{Effect, ToolSpec};
+use taco_sdk::types::{Effect, ToolSpec};
 
 pub(super) fn capability(name: &str) -> Capability {
     Capability {
@@ -191,7 +191,7 @@ fn child_outcomes_carry_their_failure_and_contract_violations_fail() {
     input.transcript.items = vec![session_input(
         1,
         child_source(),
-        EventBody::ChildRunEnded(RunEnd::Failed(enco_sdk::protocol::failure(
+        EventBody::ChildRunEnded(RunEnd::Failed(taco_sdk::protocol::failure(
             "provider", "timeout", false,
         ))),
         false,

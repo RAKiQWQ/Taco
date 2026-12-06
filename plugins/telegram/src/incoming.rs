@@ -4,11 +4,11 @@ use crate::{
     channel::{Fault, HttpResponse, Identity, Inbound, Reading},
     wire::{answer, conversation_id, invalid_response},
 };
-use enco_sdk::channel::{Action, CommandKind, ConversationName};
-use enco_sdk::types::Failure;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use taco_sdk::channel::{Action, CommandKind, ConversationName};
+use taco_sdk::types::Failure;
 
 /// The protocol state: where reading resumes, and the titles of topics not yet handed over.
 #[derive(Default, Deserialize, Serialize)]
@@ -292,7 +292,7 @@ enum CommandTarget {
 /// The bot `text` commands; absent when it starts with no command, or with one that names no bot
 /// and that this bot does not understand.
 fn command(text: &str, username: &str) -> Option<CommandTarget> {
-    let (head, argument) = enco_sdk::channel::typed_command(text)?;
+    let (head, argument) = taco_sdk::channel::typed_command(text)?;
     let (name, target) = head
         .split_once('@')
         .map_or((head, None), |(name, target)| (name, Some(target)));

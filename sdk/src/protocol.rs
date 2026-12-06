@@ -5,10 +5,10 @@
 //! completions share is in [`stream`]. A mapper imports nothing: it returns the request, and the
 //! host sends it to the endpoint and hands the whole response back, whatever its status.
 use crate::bindings;
-pub use bindings::enco::plugin::types;
-pub use bindings::exports::enco::plugin::completion::{
+pub use bindings::exports::taco::plugin::completion::{
     CompleteError, Completion, Request, StopReason,
 };
+pub use bindings::taco::plugin::types;
 use serde_json::{Map, Value};
 use types::{Failure, Message, Part, Role, ToolCall, ToolResult};
 pub use types::{HttpRequest, HttpResponse, Overflow, Settings, Usage};

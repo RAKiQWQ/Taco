@@ -6,9 +6,9 @@ use crate::{
     wire::{self, Envelope},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use enco_sdk::types::Failure;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use taco_sdk::types::Failure;
 
 /// Why a file is unavailable when SnowLuma has no address to download it from.
 pub(super) const NO_ADDRESS: &str = "SnowLuma gave no download address for it";
@@ -40,7 +40,7 @@ pub(super) fn download(url: String, responses: Vec<HttpResponse>) -> Result<Fetc
 fn unreadable(what: &str) -> Fault {
     wire::fault(
         "channel.bad_response",
-        format!("Enco could not read the {what} SnowLuma gave"),
+        format!("Taco could not read the {what} SnowLuma gave"),
     )
 }
 

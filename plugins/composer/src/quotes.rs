@@ -2,7 +2,7 @@
 use crate::composer::*;
 use crate::{history, images};
 use chrono_tz::Tz;
-use enco_sdk::types::{Datetime, Failure, QuoteKind};
+use taco_sdk::types::{Datetime, Failure, QuoteKind};
 
 /// One quoted message as a note shows it.
 struct View<'a> {

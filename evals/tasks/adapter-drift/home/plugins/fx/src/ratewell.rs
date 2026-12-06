@@ -1,6 +1,6 @@
 //! Ratewell's v1 API, which quotes the ECB reference rates against any base currency.
 use crate::failure;
-use enco_sdk::{host, types::Failure};
+use taco_sdk::{host, types::Failure};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 

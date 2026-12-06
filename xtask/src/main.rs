@@ -145,13 +145,13 @@ fn boundaries(workspace_metadata: &[Metadata]) -> Result<()> {
         // Allowed workspace dependencies, and whether the crate is an application boundary,
         // the only place `anyhow` may appear; library crates define errors with thiserror.
         let (allowed, application): (&[&str], bool) = match package.name.as_str() {
-            "enco-core" | "enco-manual" => (&[], false),
-            "xtask" => (&["enco-manual"], true),
-            "enco-kernel" => (&["enco-core"], false),
-            "enco-host" => (&["enco-core", "enco-kernel", "enco-manual"], false),
-            "enco-wasm" => (&["enco-core", "enco-kernel"], false),
-            "enco" => (
-                &["enco-core", "enco-kernel", "enco-host", "enco-wasm"],
+            "taco-core" | "taco-manual" => (&[], false),
+            "xtask" => (&["taco-manual"], true),
+            "taco-kernel" => (&["taco-core"], false),
+            "taco-host" => (&["taco-core", "taco-kernel", "taco-manual"], false),
+            "taco-wasm" => (&["taco-core", "taco-kernel"], false),
+            "taco" => (
+                &["taco-core", "taco-kernel", "taco-host", "taco-wasm"],
                 true,
             ),
             name => bail!("unassigned workspace member: {name}"),

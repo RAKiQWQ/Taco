@@ -1,9 +1,9 @@
 //! Bot API envelopes and deterministic HTTP encodings.
 use crate::channel::{Fault, HttpRequest, HttpResponse};
-use enco_sdk::types::Failure;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::fmt::Display;
+use taco_sdk::types::Failure;
 
 #[derive(Deserialize)]
 struct Envelope<T> {

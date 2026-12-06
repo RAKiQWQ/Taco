@@ -1,6 +1,6 @@
 //! Files cross the mapper boundary as named locators, then verified SnowLuma byte streams.
 use super::*;
-use enco_sdk::{
+use taco_sdk::{
     channel::{AttachmentKind, Content},
     types::UnviewableReason,
 };

@@ -4,7 +4,7 @@
 //! Each protocol marks commands and lays the card out its own way; the names, meanings and words
 //! are the same everywhere. [`export!`](crate::export) gives a channel plugin these same types, so
 //! name them from here.
-pub use crate::bindings::exports::enco::plugin::channel::{
+pub use crate::bindings::exports::taco::plugin::channel::{
     Action, ActivityEpilogue, ActivityUpdate, ActivityView, Attachment, CommandKind, Content,
     ConversationName, Quote, Quoted, QuotedMessage, ToolActivity, ToolState,
 };
@@ -306,7 +306,7 @@ pub struct FormPart<'a> {
 ///
 /// The boundary occurs in no part's name, file name or bytes.
 pub fn multipart(parts: &[FormPart<'_>]) -> (String, Vec<u8>) {
-    let mut boundary = String::from("enco-boundary");
+    let mut boundary = String::from("taco-boundary");
     while parts.iter().any(|part| {
         [
             part.name.as_bytes(),
@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn multipart_boundary_delimits_only_the_parts() {
-        let file = b"\0enco-boundary\r\n--enco-boundary_";
+        let file = b"\0taco-boundary\r\n--taco-boundary_";
         let (content_type, body) = multipart(&[
             FormPart {
                 name: "payload",

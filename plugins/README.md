@@ -1,6 +1,6 @@
 # 插件
 
-每个插件目录都是独立 Cargo 工作区，以 `../../sdk` 依赖宿主分发的 SDK，只经 [WIT 契约](../sdk/wit/CONTRACT.md) 与宿主交互，不依赖 `enco-core` 或其他宿主 crate。
+每个插件目录都是独立 Cargo 工作区，以 `../../sdk` 依赖宿主分发的 SDK，只经 [WIT 契约](../sdk/wit/CONTRACT.md) 与宿主交互，不依赖 `taco-core` 或其他宿主 crate。
 
 | 位置 | 职责 |
 |---|---|
@@ -21,11 +21,11 @@
 
 首次依赖预取见根目录的[构建说明](../README.zh-CN.md#从源码构建)；`xtask` 命令离线运行。
 
-在 Enco 仓库内用 `cargo xtask build-factory` 构建宿主自带制品（产物在 `target/factory/<name>.wasm`）。每个目录自带依赖锁、lint 表与默认 Wasm 目标，也可以进入目录直接运行 `cargo build`。
+在 Taco 仓库内用 `cargo xtask build-factory` 构建宿主自带制品（产物在 `target/factory/<name>.wasm`）。每个目录自带依赖锁、lint 表与默认 Wasm 目标，也可以进入目录直接运行 `cargo build`。
 
-修改运行中节点的插件时，把整个目录复制到 `$ENCO_HOME/plugins/<name>/`，改好源码与配置，再经 `self_apply` 或 `enco apply` 一起登记。首次构建写出 README 生成区，区外文字保留。源码以目录自己的 `.gitignore` 为准，骨架与自带插件的 `.gitignore` 列出了 `target/` 与 `.DS_Store`，Enco 本身不另设默认规则；上级目录与 Git 的规则不参与。每次接纳把源码与配置存入 Enco 的内容库，经 `enco history` 查看，经 `enco rewind <登记编号>` 倒带文件后再登记。删除出厂插件的覆盖目录并登记，会恢复出厂代码。改名使用 `plugin_rename` 或 `enco plugin rename <name> <to>`，以保留身份。
+修改运行中节点的插件时，把整个目录复制到 `$TACO_HOME/plugins/<name>/`，改好源码与配置，再经 `self_apply` 或 `taco apply` 一起登记。首次构建写出 README 生成区，区外文字保留。源码以目录自己的 `.gitignore` 为准，骨架与自带插件的 `.gitignore` 列出了 `target/` 与 `.DS_Store`，Taco 本身不另设默认规则；上级目录与 Git 的规则不参与。每次接纳把源码与配置存入 Taco 的内容库，经 `taco history` 查看，经 `taco rewind <登记编号>` 倒带文件后再登记。删除出厂插件的覆盖目录并登记，会恢复出厂代码。改名使用 `plugin_rename` 或 `taco plugin rename <name> <to>`，以保留身份。
 
-`enco plugin deploy <name> <path>` 供主人与评测运行器直接登记没有源码的制品，不推进源码意图。
+`taco plugin deploy <name> <path>` 供主人与评测运行器直接登记没有源码的制品，不推进源码意图。
 
 ## 配置
 

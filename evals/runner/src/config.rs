@@ -188,7 +188,7 @@ impl Model {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Variant {
-    pub(crate) enco: Option<PathBuf>,
+    pub(crate) taco: Option<PathBuf>,
     #[serde(default)]
     pub(crate) source: Vec<Source>,
     #[serde(default = "default_plugins")]
@@ -201,7 +201,7 @@ pub(crate) struct Variant {
 impl Default for Variant {
     fn default() -> Self {
         Self {
-            enco: None,
+            taco: None,
             source: Vec::new(),
             plugin: default_plugins(),
             variables: BTreeMap::new(),
@@ -282,7 +282,7 @@ impl Variant {
             .with_context(|| format!("read variant {}", path.display()))?;
         let mut variant: Self = toml::from_str(&source).context("parse variant")?;
         let parent = path.parent().context("variant has no parent directory")?;
-        variant.enco = variant.enco.map(|path| parent.join(path));
+        variant.taco = variant.taco.map(|path| parent.join(path));
         let mut names = BTreeSet::new();
         for source in &mut variant.source {
             ensure!(

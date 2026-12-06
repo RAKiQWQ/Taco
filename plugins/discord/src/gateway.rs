@@ -206,7 +206,7 @@ fn frame_received(
                     json!({"op": 6, "d": resume})
                 }
                 _ => {
-                    let properties = json!({"os": "enco", "browser": "enco", "device": "enco"});
+                    let properties = json!({"os": "taco", "browser": "taco", "device": "taco"});
                     let identify = json!({
                         "token": null,
                         "intents": INTENTS,

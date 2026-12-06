@@ -1,7 +1,7 @@
 //! Attachments are named by what they are and fetched through `getFile`; a file Telegram refuses
 //! is unavailable in its own words and the connection stays usable.
 use super::*;
-use enco_sdk::channel::AttachmentKind;
+use taco_sdk::channel::AttachmentKind;
 
 #[test]
 fn all_file_kinds_are_named_attachments_without_mime_classification() -> Result<(), String> {

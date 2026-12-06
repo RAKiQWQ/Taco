@@ -4,12 +4,12 @@
 )]
 use crate::{
     config::{Config, Variant},
-    enco::Binary,
     grade::{Grading, Kind},
     judge,
     render::Renderer,
     result::{self, Execution, Facts, TrialOutcome},
     run,
+    taco::Binary,
     task::{self, Expectation, Grader, Task},
     trial::{self, TrialDeps},
 };

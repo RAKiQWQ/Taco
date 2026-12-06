@@ -65,7 +65,7 @@ struct ExaError {
 }
 
 pub(crate) async fn fetch(config: &Config, input: &str) -> Result<String, Failure> {
-    let input: Arguments = enco_sdk::parse_arguments(input)?;
+    let input: Arguments = taco_sdk::parse_arguments(input)?;
     let url = url::Url::parse(&input.url).map_err(|error| invalid(format!("url: {error}")))?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err(invalid("url must use http or https"));

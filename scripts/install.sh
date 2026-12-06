@@ -1,18 +1,18 @@
 #!/bin/sh
-# Installs Enco from GitHub Releases: the latest release, or nightly until there is one.
-#   curl -fsSL https://install.enco.sh | sh
-#   curl -fsSL https://install.enco.sh | sh -s -- --nightly
+# Installs Taco from GitHub Releases: the latest release, or nightly until there is one.
+#   curl -fsSL https://install.taco.sh | sh
+#   curl -fsSL https://install.taco.sh | sh -s -- --nightly
 set -eu
 
-REPO="${ENCO_REPO:-Darkatse/Enco}"
-INSTALL_DIR="${ENCO_INSTALL_DIR:-}"
+REPO="${TACO_REPO:-Darkatse/Taco}"
+INSTALL_DIR="${TACO_INSTALL_DIR:-}"
 VERSION=""
 NIGHTLY=0
-BINARY="enco"
+BINARY="taco"
 
 usage() {
   cat <<'EOF'
-Install Enco from GitHub Releases.
+Install Taco from GitHub Releases.
 
 Usage:
   install.sh [--nightly] [--version <version>] [--dir <path>] [--repo <owner/name>]
@@ -52,7 +52,7 @@ asset_name() {
   case "$(uname -s)" in
     Linux) os="linux" ;;
     Darwin) os="macos" ;;
-    *) die "unsupported operating system: $(uname -s); Enco runs on Linux and macOS" ;;
+    *) die "unsupported operating system: $(uname -s); Taco runs on Linux and macOS" ;;
   esac
   case "$(uname -m)" in
     x86_64 | amd64) arch="x64" ;;
@@ -117,7 +117,7 @@ fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 
-say "Installing Enco from $LABEL"
+say "Installing Taco from $LABEL"
 curl -fsSL "$BASE/$ASSET" -o "$TMP/$ASSET" || die "failed to download $ASSET"
 curl -fsSL "$BASE/SHA256SUMS.txt" -o "$TMP/SHA256SUMS.txt" || die "failed to download SHA256SUMS.txt"
 
@@ -132,9 +132,9 @@ chmod 755 "$DIR/$BINARY"
 say "Installed $("$DIR/$BINARY" --version) to $DIR/$BINARY"
 case ":${PATH:-}:" in
   *":$DIR:"*) ;;
-  *) say "Add $DIR to PATH to run enco from anywhere." ;;
+  *) say "Add $DIR to PATH to run taco from anywhere." ;;
 esac
 say ""
-say "Next: run 'enco init', edit the config it creates, then 'enco serve'."
-say "Enco builds plugins with Rust. To let it write or change its own plugins, install rustup"
-say "(https://rustup.rs); Enco names the toolchain it needs the first time it builds one."
+say "Next: run 'taco init', edit the config it creates, then 'taco serve'."
+say "Taco builds plugins with Rust. To let it write or change its own plugins, install rustup"
+say "(https://rustup.rs); Taco names the toolchain it needs the first time it builds one."

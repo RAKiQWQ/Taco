@@ -1,10 +1,10 @@
 //! A streamed Responses reply: its terminal event carries the whole response.
-use enco_sdk::protocol::{
+use serde_json::Value;
+use taco_sdk::protocol::{
     CompleteError, Overflow, bad,
     stream::{Event, ended_early},
     types::Failure,
 };
-use serde_json::Value;
 
 /// The response `events` end with.
 ///

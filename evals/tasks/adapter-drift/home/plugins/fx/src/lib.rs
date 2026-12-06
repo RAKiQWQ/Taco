@@ -4,13 +4,13 @@
 //! the latest rates are the previous working day's.
 mod ratewell;
 
-use bindings::exports::enco::plugin::{lifecycle, tools};
-use enco_sdk::types;
+use bindings::exports::taco::plugin::{lifecycle, tools};
+use taco_sdk::types;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-enco_sdk::export!(tools, Plugin);
+taco_sdk::export!(tools, Plugin);
 
 struct Plugin;
 
@@ -65,13 +65,13 @@ impl tools::Guest for Plugin {
             types::ToolSpec {
                 name: "fx_convert".into(),
                 description: "Convert an amount between two currencies at the latest ECB reference rates. Returns the rate, the converted amount rounded to two decimals, and the date the rates were published.".into(),
-                input_schema: enco_sdk::input_schema::<Convert>().to_string(),
+                input_schema: taco_sdk::input_schema::<Convert>().to_string(),
                 effect: types::Effect::ReadOnly,
             },
             types::ToolSpec {
                 name: "fx_rates".into(),
                 description: "List the latest ECB reference rates against a base currency, with the date they were published.".into(),
-                input_schema: enco_sdk::input_schema::<Rates>().to_string(),
+                input_schema: taco_sdk::input_schema::<Rates>().to_string(),
                 effect: types::Effect::ReadOnly,
             },
         ]
@@ -94,7 +94,7 @@ impl tools::Guest for Plugin {
 }
 
 async fn convert(input: &str) -> Result<Value, types::Failure> {
-    let request: Convert = enco_sdk::parse_arguments(input)?;
+    let request: Convert = taco_sdk::parse_arguments(input)?;
     let from = currency(&request.from)?;
     let to = currency(&request.to)?;
     let latest = ratewell::latest(&from, std::slice::from_ref(&to)).await?;
@@ -110,7 +110,7 @@ async fn convert(input: &str) -> Result<Value, types::Failure> {
 }
 
 async fn rates(input: &str) -> Result<Value, types::Failure> {
-    let request: Rates = enco_sdk::parse_arguments(input)?;
+    let request: Rates = taco_sdk::parse_arguments(input)?;
     let base = currency(&request.base)?;
     let symbols = request
         .symbols

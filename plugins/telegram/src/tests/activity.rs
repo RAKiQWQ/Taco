@@ -1,5 +1,5 @@
 use super::*;
-use enco_sdk::channel::{ActivityEpilogue, RunEnd, ToolActivity, ToolState};
+use taco_sdk::channel::{ActivityEpilogue, RunEnd, ToolActivity, ToolState};
 
 fn view() -> ActivityView {
     ActivityView {

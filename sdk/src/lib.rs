@@ -23,11 +23,11 @@ pub mod bindings {
     wit_bindgen::generate!({
         path: "wit",
         inline: "
-            package enco:sdk;
+            package taco:sdk;
             world sdk {
-                import enco:plugin/host@0.18.0;
-                include enco:plugin/completion-plugin@0.18.0;
-                export enco:plugin/channel@0.18.0;
+                import taco:plugin/host@0.18.0;
+                include taco:plugin/completion-plugin@0.18.0;
+                export taco:plugin/channel@0.18.0;
             }
         ",
         generate_all,
@@ -35,7 +35,7 @@ pub mod bindings {
         additional_derives: [PartialEq],
     });
 }
-pub use bindings::enco::plugin::{host, types};
+pub use bindings::taco::plugin::{host, types};
 
 /// Parse normalized composer options into the type that generated their schema.
 ///
@@ -92,7 +92,7 @@ pub fn parse_arguments<T: serde::de::DeserializeOwned>(input: &str) -> Result<T,
 /// Export `$implementation` as the plugin for one world: `completion`, `provider` (completion and
 /// embedding), `decision`, `tools`, `composer` or `channel`.
 ///
-/// Call it in a crate in `plugins/<name>` that depends on this SDK as `enco_sdk`. It defines a
+/// Call it in a crate in `plugins/<name>` that depends on this SDK as `taco_sdk`. It defines a
 /// `bindings` module beside the call, whose `exports` hold the `Guest` traits to implement; the
 /// WIT is read from `../../sdk/wit`. The traits take the SDK's own types where it has helpers for
 /// them, such as [`protocol::Request`], [`channel::Action`] and [`channel::CommandKind`]; name
@@ -105,46 +105,46 @@ macro_rules! export {
     // Only a tool plugin imports `host`; every other world imports nothing.
     (tools, $implementation:ident) => {
         $crate::export!(@bindings "tool-plugin", $implementation, [],
-            "enco:plugin/host@0.18.0": enco_sdk::host,
+            "taco:plugin/host@0.18.0": taco_sdk::host,
         );
     };
     (composer, $implementation:ident) => { $crate::export!(@bindings "composer-plugin", $implementation, [PartialEq],); };
     (channel, $implementation:ident) => {
         $crate::export!(@bindings "channel-plugin", $implementation, [PartialEq],
-            "enco:plugin/channel@0.18.0/command-kind": enco_sdk::channel::CommandKind,
-            "enco:plugin/channel@0.18.0/action": enco_sdk::channel::Action,
-            "enco:plugin/channel@0.18.0/content": enco_sdk::channel::Content,
-            "enco:plugin/channel@0.18.0/attachment": enco_sdk::channel::Attachment,
-            "enco:plugin/channel@0.18.0/quote": enco_sdk::channel::Quote,
-            "enco:plugin/channel@0.18.0/quoted": enco_sdk::channel::Quoted,
-            "enco:plugin/channel@0.18.0/quoted-message": enco_sdk::channel::QuotedMessage,
-            "enco:plugin/channel@0.18.0/activity-epilogue": enco_sdk::channel::ActivityEpilogue,
-            "enco:plugin/channel@0.18.0/activity-update": enco_sdk::channel::ActivityUpdate,
-            "enco:plugin/channel@0.18.0/conversation-name": enco_sdk::channel::ConversationName,
-            "enco:plugin/channel@0.18.0/activity-view": enco_sdk::channel::ActivityView,
-            "enco:plugin/channel@0.18.0/tool-activity": enco_sdk::channel::ToolActivity,
-            "enco:plugin/channel@0.18.0/tool-state": enco_sdk::channel::ToolState,
+            "taco:plugin/channel@0.18.0/command-kind": taco_sdk::channel::CommandKind,
+            "taco:plugin/channel@0.18.0/action": taco_sdk::channel::Action,
+            "taco:plugin/channel@0.18.0/content": taco_sdk::channel::Content,
+            "taco:plugin/channel@0.18.0/attachment": taco_sdk::channel::Attachment,
+            "taco:plugin/channel@0.18.0/quote": taco_sdk::channel::Quote,
+            "taco:plugin/channel@0.18.0/quoted": taco_sdk::channel::Quoted,
+            "taco:plugin/channel@0.18.0/quoted-message": taco_sdk::channel::QuotedMessage,
+            "taco:plugin/channel@0.18.0/activity-epilogue": taco_sdk::channel::ActivityEpilogue,
+            "taco:plugin/channel@0.18.0/activity-update": taco_sdk::channel::ActivityUpdate,
+            "taco:plugin/channel@0.18.0/conversation-name": taco_sdk::channel::ConversationName,
+            "taco:plugin/channel@0.18.0/activity-view": taco_sdk::channel::ActivityView,
+            "taco:plugin/channel@0.18.0/tool-activity": taco_sdk::channel::ToolActivity,
+            "taco:plugin/channel@0.18.0/tool-state": taco_sdk::channel::ToolState,
         );
     };
     (@provider $world:literal, $implementation:ident) => {
         $crate::export!(@bindings $world, $implementation, [],
-            "enco:plugin/completion@0.18.0/request": enco_sdk::protocol::Request,
-            "enco:plugin/completion@0.18.0/completion": enco_sdk::protocol::Completion,
-            "enco:plugin/completion@0.18.0/stop-reason": enco_sdk::protocol::StopReason,
-            "enco:plugin/completion@0.18.0/complete-error": enco_sdk::protocol::CompleteError,
+            "taco:plugin/completion@0.18.0/request": taco_sdk::protocol::Request,
+            "taco:plugin/completion@0.18.0/completion": taco_sdk::protocol::Completion,
+            "taco:plugin/completion@0.18.0/stop-reason": taco_sdk::protocol::StopReason,
+            "taco:plugin/completion@0.18.0/complete-error": taco_sdk::protocol::CompleteError,
         );
     };
     (@bindings $world:literal, $implementation:ident, [$($derives:path),*], $($types:tt)*) => {
         // The contract's own documentation covers these bindings, so a plugin's manual omits them.
         #[doc(hidden)]
         mod bindings {
-            enco_sdk::wit_bindgen::generate!({
+            taco_sdk::wit_bindgen::generate!({
                 path: "../../sdk/wit",
                 world: $world,
-                runtime_path: "enco_sdk::wit_bindgen::rt",
+                runtime_path: "taco_sdk::wit_bindgen::rt",
                 additional_derives: [$($derives),*],
                 with: {
-                    "enco:plugin/types@0.18.0": enco_sdk::types,
+                    "taco:plugin/types@0.18.0": taco_sdk::types,
                     $($types)*
                 },
             });

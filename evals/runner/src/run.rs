@@ -5,7 +5,6 @@
 use crate::{
     Options,
     config::{Config, Model, Variant},
-    enco::Binary,
     grade::Grading,
     judge,
     render::Renderer,
@@ -14,6 +13,7 @@ use crate::{
     },
     source::PreparedSource,
     stats,
+    taco::Binary,
     task::{self, Task},
     trial::{self, TrialDeps},
 };
@@ -68,7 +68,7 @@ pub(crate) async fn evaluate(
         identities.insert(
             name.to_owned(),
             VariantRecord {
-                enco: binary.clone(),
+                taco: binary.clone(),
                 source: source.iter().map(|source| source.record.clone()).collect(),
                 plugin: variant.plugin.clone(),
             },

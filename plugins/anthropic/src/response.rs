@@ -1,11 +1,11 @@
 //! The canonical completion for a Messages response: text and tool calls, with the whole reply
 //! kept in an extension whenever its content holds more than they can say.
-use enco_sdk::protocol::{
+use serde_json::{Value, json};
+use std::collections::HashSet;
+use taco_sdk::protocol::{
     Completion, StopReason, Usage, bad, carries, extras,
     types::{Extension, Failure, Message, Part, Role, ToolCall},
 };
-use serde_json::{Value, json};
-use std::collections::HashSet;
 
 /// The completion a successful Messages response states.
 ///

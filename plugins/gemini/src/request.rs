@@ -1,10 +1,10 @@
-use enco_sdk::protocol::{
+use serde_json::{Value, json};
+use taco_sdk::protocol::{
     Call, Request, Settings, Turn, apply_options, bad_request, call_id,
     stream::streaming,
     turns,
     types::{Failure, Image, Message, Part, Role, ToolSpec},
 };
-use serde_json::{Value, json};
 
 /// Gemini 3 rejects an unsigned call. Only calls from other services reach this point, since
 /// this plugin's own replies replay whole, so they carry Google's documented placeholder.

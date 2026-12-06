@@ -1,13 +1,13 @@
 //! The Responses request body for a canonical completion request: every message as input items in
 //! its place, a kept reply's output items as they came, an ID on every call, a prompt cache key for
 //! the conversation, and no service state.
-use enco_sdk::protocol::{
+use serde_json::{Value, json};
+use taco_sdk::protocol::{
     Call, Request, Settings, Turn, apply_options, bad_request, call_id,
     stream::streaming,
     turns,
     types::{Failure, Image, Message, Part, Role, ToolResult, ToolSpec},
 };
-use serde_json::{Value, json};
 
 /// The fields this plugin writes or must leave out, which the owner's options cannot set.
 ///
@@ -86,7 +86,7 @@ fn cache_key(model: &str, tools: &[Value], input: &[Value]) -> String {
         .chain(input.iter().find(|item| item["role"] == "user"))
         .collect();
     let seed = json!([model, tools, head]).to_string();
-    format!("enco-{}", &blake3::hash(seed.as_bytes()).to_hex()[..32])
+    format!("taco-{}", &blake3::hash(seed.as_bytes()).to_hex()[..32])
 }
 
 /// A function tool, with `strict` written as `false`: left out, the service rewrites the schema

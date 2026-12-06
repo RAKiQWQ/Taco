@@ -4,8 +4,8 @@ use crate::composer::*;
 use crate::{context, images, key, limits::*, quotes, tokens};
 use chrono::{Offset, Timelike, Utc};
 use chrono_tz::Tz;
-use enco_sdk::types::{Datetime, Failure, Role};
 use std::collections::BTreeSet;
+use taco_sdk::types::{Datetime, Failure, Role};
 
 pub(super) const LOCAL_TIME: &str = "%Y-%m-%d %H:%M, %A";
 /// The kernel's tool that ends a reply unsent.
@@ -110,7 +110,7 @@ fn status(input: &ComposeInput, items: &[PlanItem]) -> Option<PlanItem> {
         ("profiles", context::profiles(input)),
     ] {
         let Some(current) = current else { continue };
-        let hash = enco_sdk::source_hash(&current);
+        let hash = taco_sdk::source_hash(&current);
         if last_source(items, id) != Some(hash.as_str()) {
             if !text.is_empty() {
                 text.push_str("\n\n");
@@ -297,6 +297,16 @@ fn producer(
         EventBody::PluginRolledBack(_) => {
             Some("The next message is a notice from the plugin registry.".into())
         }
+        EventBody::Pulse(pulse) => Some(match pulse.kind {
+            PulseKind::Check => {
+                "The next message is an autonomous background pulse while this Session is idle."
+                    .into()
+            }
+            PulseKind::Curate => {
+                "The next message is an idle maintenance pulse to curate durable memories and skills."
+                    .into()
+            }
+        }),
         // The agent cannot see what the owner left, only that the world may not match the history.
         EventBody::Backtrack(None) => Some(STARTED_OVER.into()),
         EventBody::Backtrack(Some(to)) => {
@@ -438,6 +448,10 @@ pub(super) fn speaker<'a>(
             body: EventBody::Reminder(_),
             ..
         }) => "Reminder",
+        Some(Event {
+            body: EventBody::Pulse(_),
+            ..
+        }) => "Pulse",
         Some(_) => "Notice",
         None => "You",
     })

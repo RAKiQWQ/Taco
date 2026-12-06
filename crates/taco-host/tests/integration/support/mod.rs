@@ -1,0 +1,724 @@
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "shared test support fails the test by panicking"
+)]
+use async_trait::async_trait;
+use std::{
+    collections::{HashMap, VecDeque},
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use taco_core::*;
+use taco_host::*;
+use taco_kernel::*;
+use tokio::sync::{Notify, broadcast};
+
+mod composer;
+mod development;
+mod schedules;
+pub use composer::*;
+pub use development::*;
+pub use schedules::*;
+
+/// A plugin whose admission probe has a fixed result.
+pub struct ScriptedLifecycle(pub Result<(), Failure>);
+
+#[async_trait]
+impl Lifecycle for ScriptedLifecycle {
+    async fn probe(&self) -> Result<(), Failure> {
+        self.0.clone()
+    }
+}
+
+pub struct ScriptedProvider {
+    pub embedding_failure: Mutex<Option<Failure>>,
+    pub embedding_dimensions: std::sync::atomic::AtomicUsize,
+    pub steps: Mutex<VecDeque<Result<Completion, CompleteError>>>,
+    pub requests: Mutex<Vec<ProviderRequest>>,
+    pub settings: Mutex<Vec<ProviderSettings>>,
+}
+
+impl ScriptedProvider {
+    pub fn new(steps: Vec<Result<Completion, Failure>>) -> Arc<Self> {
+        Self::answering(
+            steps
+                .into_iter()
+                .map(|step| step.map_err(CompleteError::from))
+                .collect(),
+        )
+    }
+
+    /// Append answers to the script.
+    pub fn script(&self, steps: impl IntoIterator<Item = Result<Completion, Failure>>) {
+        self.steps.lock().unwrap().extend(
+            steps
+                .into_iter()
+                .map(|step| step.map_err(CompleteError::from)),
+        );
+    }
+
+    /// Scripts answers that may also turn a request away as too large.
+    pub fn answering(steps: Vec<Result<Completion, CompleteError>>) -> Arc<Self> {
+        Arc::new(Self {
+            embedding_failure: Mutex::new(None),
+            embedding_dimensions: std::sync::atomic::AtomicUsize::new(64),
+            steps: Mutex::new(steps.into()),
+            requests: Mutex::new(vec![]),
+            settings: Mutex::new(vec![]),
+        })
+    }
+}
+
+#[async_trait]
+impl Provider for ScriptedProvider {
+    async fn complete(
+        &self,
+        settings: &ProviderSettings,
+        request: ProviderRequest,
+        _record: Option<Recording>,
+    ) -> Result<Answered, StoreError> {
+        self.requests.lock().unwrap().push(request);
+        self.settings.lock().unwrap().push(settings.clone());
+        let result = self
+            .steps
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("unexpected extra provider request");
+        Ok(Answered {
+            result,
+            origin: None,
+        })
+    }
+}
+
+#[async_trait]
+impl Embedding for ScriptedProvider {
+    async fn embed(
+        &self,
+        _settings: &ProviderSettings,
+        inputs: Vec<String>,
+    ) -> Result<Vec<Vec<f32>>, Failure> {
+        if let Some(failure) = self.embedding_failure.lock().unwrap().clone() {
+            return Err(failure);
+        }
+        Ok(vectors(
+            &inputs,
+            self.embedding_dimensions
+                .load(std::sync::atomic::Ordering::SeqCst),
+        ))
+    }
+}
+
+pub const FACTORY_BYTES: &[u8] = b"scripted-factory";
+pub const FIXTURE_ID: &str = "01M3X4HYHSE2M3523YK35VX60W";
+
+pub struct ScriptedRuntime {
+    exports: Mutex<HashMap<ContentHash, Loaded>>,
+}
+
+impl Default for ScriptedRuntime {
+    fn default() -> Self {
+        Self {
+            exports: Mutex::new(
+                [(
+                    ContentHash::of(COMPOSER_BYTES),
+                    composer_loaded(Arc::new(TestComposer)),
+                )]
+                .into(),
+            ),
+        }
+    }
+}
+
+impl ScriptedRuntime {
+    pub fn insert(&self, bytes: &[u8], loaded: Loaded) {
+        self.exports
+            .lock()
+            .unwrap()
+            .insert(ContentHash::of(bytes), loaded);
+    }
+}
+
+#[async_trait]
+impl Runtime for ScriptedRuntime {
+    async fn load(&self, bytes: &[u8], _config: &PluginSettings) -> Result<Loaded, LoadError> {
+        self.exports
+            .lock()
+            .unwrap()
+            .get(&ContentHash::of(bytes))
+            .cloned()
+            .ok_or_else(|| LoadError::Component("unknown fixture artifact".into()))
+    }
+}
+
+pub fn running_activation(plugin: &PluginStatus) -> Option<&Activation> {
+    plugin.running.activation()
+}
+
+/// The code a plugin runs, named with its plugin.
+pub fn running_code(plugin: &PluginStatus) -> Option<CodeRef> {
+    Some(CodeRef {
+        plugin: plugin.id,
+        code: running_activation(plugin)?.reference.code(),
+    })
+}
+
+pub fn store_paths(root: &Path) -> StorePaths {
+    StorePaths {
+        db: root.join("taco.db"),
+        blobs: root.join("blobs"),
+        artifacts: root.join("artifacts"),
+    }
+}
+
+/// The store a fixture home uses; its Sessions start in `workspace/`.
+pub async fn open_store(root: &Path) -> SqliteStore {
+    SqliteStore::open(store_paths(root), root.join("workspace"))
+        .await
+        .unwrap()
+}
+
+/// Memory's table is required in production, so the fixture also configures an embedding.
+pub fn configuration() -> serde_json::Value {
+    serde_json::json!({
+        "owner": {"timezone": "UTC"},
+        "endpoint": {
+            "reply": {"plugin": "fixture", "base_url": "https://fixture.invalid", "model": "fixture", "window_tokens": 128000, "max_output_tokens": 8192},
+            "compaction": {"plugin": "fixture", "base_url": "https://fixture.invalid", "model": "fixture", "window_tokens": 128000, "max_output_tokens": 8192},
+            "embed": {"plugin": "fixture", "base_url": "https://fixture.invalid", "model": "fixture", "dimensions": 64}
+        },
+        "profile": {"default": {"reply": ["reply"], "compaction": ["compaction"]}},
+        "memory": {"embedding": "embed"}
+    })
+}
+
+pub fn fixture_endpoint(plugin: &str) -> Endpoint {
+    let mut endpoint = KernelSettings::from_document(&configuration(), &COMPOSER.parse().unwrap())
+        .unwrap()
+        .profiles["default"]
+        .reply
+        .first()
+        .endpoint
+        .clone();
+    endpoint.plugin = plugin.parse().unwrap();
+    endpoint
+}
+
+/// Exports of the factory fixture, which serves every configured use.
+pub fn fixture(completion: Arc<dyn Provider>, embedding: Arc<dyn Embedding>) -> Loaded {
+    Loaded {
+        lifecycle: Arc::new(ScriptedLifecycle(Ok(()))),
+        summary: "fixture".into(),
+        config_schema: serde_json::json!({}),
+        credentials: Vec::new(),
+        channel_origins: Vec::new(),
+        unavailable: None,
+        tools: None,
+        composer: None,
+        completion: Some(completion),
+        embedding: Some(embedding),
+        decision: None,
+        channel: None,
+    }
+}
+
+pub fn registry_deps(
+    store: Arc<SqliteStore>,
+    runtime: Arc<dyn Runtime>,
+    factory: &'static [u8],
+) -> RegistryDeps {
+    RegistryDeps {
+        lifeline: LIFELINE.map(String::from).into(),
+        host_tool_names: native_tools(Default::default())
+            .unwrap()
+            .iter()
+            .map(|tool| tool.spec())
+            .chain([self_status_spec()])
+            .chain(builtin_tool_specs().unwrap())
+            .map(|spec| spec.name)
+            .collect(),
+        store,
+        runtime,
+        factory: vec![
+            FactoryPlugin {
+                name: "fixture".parse().unwrap(),
+                id: FIXTURE_ID.parse().unwrap(),
+                artifact: factory,
+            },
+            FactoryPlugin {
+                name: COMPOSER.parse().unwrap(),
+                id: COMPOSER_ID.parse().unwrap(),
+                artifact: COMPOSER_BYTES,
+            },
+        ],
+        composer: COMPOSER.parse().unwrap(),
+        owners: TABLE_OWNERS.into(),
+        clock: Arc::new(SystemClock),
+    }
+}
+
+pub fn factory_runtime(loaded: Loaded) -> Arc<ScriptedRuntime> {
+    let runtime = Arc::new(ScriptedRuntime::default());
+    runtime.insert(FACTORY_BYTES, loaded);
+    runtime
+}
+
+pub async fn registry_configured(
+    root: &Path,
+    loaded: Loaded,
+    document: serde_json::Value,
+    extra_tools: Vec<ToolSpec>,
+) -> (Arc<Registry>, Arc<SqliteStore>) {
+    let store = Arc::new(open_store(root).await);
+    let mut deps = registry_deps(store.clone(), factory_runtime(loaded), FACTORY_BYTES);
+    deps.host_tool_names
+        .extend(extra_tools.into_iter().map(|spec| spec.name));
+    let registry = open_registry(deps, configuration_request(document))
+        .await
+        .unwrap();
+    (registry, store)
+}
+
+pub async fn open_memories(root: &Path, registry: Arc<Registry>) -> Arc<Memories> {
+    Memories::open(
+        MemoryPaths {
+            db: root.join("memory.db"),
+            index: root.join("memory-index"),
+        },
+        registry,
+        Arc::new(SystemClock),
+    )
+    .await
+    .unwrap()
+}
+
+/// The lifeline is the host's own, so a kernel without its home's registration tools fails to start.
+pub async fn kernel_deps(
+    root: &Path,
+    store: Arc<SqliteStore>,
+    registry: Arc<Registry>,
+    memories: Option<Arc<Memories>>,
+    development: Option<Arc<taco_host::development::Development>>,
+) -> KernelDeps {
+    let workspace = root.join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let mut tools = native_tools(store.node().await.unwrap().id).unwrap();
+    let offered: Arc<dyn ContextSource<Supply = OfferedMemories>> = match memories {
+        Some(memories) => {
+            tools.extend(memory_tools(memories.clone()).unwrap());
+            Arc::new(MemoryContextSource::new(memories))
+        }
+        None => Arc::new(NoMemories),
+    };
+    if let Some(development) = development {
+        tools.extend(development_tools(development, registry.clone()).unwrap());
+    }
+    tools.push(Arc::new(TestStatus(registry.clone())));
+    KernelDeps {
+        store,
+        registry,
+        home: root.to_owned(),
+        owner_instructions: Arc::new(InstructionsContextSource::owner(root.join("AGENTS.md"))),
+        profile_instructions: Arc::new(InstructionsContextSource::profile(root.join("profiles"))),
+        memories: offered,
+        tools,
+        clock: Arc::new(SystemClock),
+    }
+}
+
+/// A kernel without memories still asks for them each Round, and gets none.
+struct NoMemories;
+
+#[async_trait::async_trait]
+impl ContextSource for NoMemories {
+    type Supply = OfferedMemories;
+
+    async fn contribute(&self, _: &ContextQuery) -> Result<OfferedMemories, ContextError> {
+        Ok(OfferedMemories::default())
+    }
+}
+
+pub fn reply(text: &str) -> Result<Completion, Failure> {
+    Ok(Completion {
+        message: Message::text(Role::Assistant, text),
+        usage: Usage {
+            input_tokens: 1,
+            output_tokens: 1,
+            cached_input_tokens: None,
+        },
+        stop: StopReason::EndTurn,
+    })
+}
+
+pub fn call(name: &str, args: &str) -> ToolCall {
+    ToolCall {
+        id: CallId::new(),
+        provider_id: format!("provider-{}", CallId::new()),
+        name: name.into(),
+        arguments: args.into(),
+    }
+}
+
+pub fn calls(calls: Vec<ToolCall>) -> Result<Completion, Failure> {
+    Ok(Completion {
+        message: Message {
+            role: Role::Assistant,
+            parts: calls.into_iter().map(Part::ToolCall).collect(),
+        },
+        usage: Usage {
+            input_tokens: 1,
+            output_tokens: 1,
+            cached_input_tokens: None,
+        },
+        stop: StopReason::ToolCalls,
+    })
+}
+
+pub async fn kernel(root: &Path, provider: Arc<dyn Provider>) -> (Kernel, Arc<SqliteStore>) {
+    kernel_with(root, provider, Tz::UTC, |_| {}).await
+}
+
+pub async fn kernel_with(
+    root: &Path,
+    provider: Arc<dyn Provider>,
+    timezone: Tz,
+    configure: impl FnOnce(&mut KernelDeps),
+) -> (Kernel, Arc<SqliteStore>) {
+    let mut document = configuration();
+    document["owner"]["timezone"] = serde_json::json!(timezone);
+    kernel_configured(root, provider, document, vec![], configure).await
+}
+
+pub async fn kernel_configured(
+    root: &Path,
+    provider: Arc<dyn Provider>,
+    document: serde_json::Value,
+    tools: Vec<Arc<dyn Tool>>,
+    configure: impl FnOnce(&mut KernelDeps),
+) -> (Kernel, Arc<SqliteStore>) {
+    kernel_configured_composer(
+        root,
+        provider,
+        document,
+        tools,
+        Arc::new(TestComposer),
+        configure,
+    )
+    .await
+}
+
+pub async fn kernel_configured_composer(
+    root: &Path,
+    provider: Arc<dyn Provider>,
+    document: serde_json::Value,
+    tools: Vec<Arc<dyn Tool>>,
+    composer: Arc<dyn Composer>,
+    configure: impl FnOnce(&mut KernelDeps),
+) -> (Kernel, Arc<SqliteStore>) {
+    let runtime = factory_runtime(fixture(provider, ScriptedProvider::new(vec![])));
+    runtime.insert(COMPOSER_BYTES, composer_loaded(composer));
+    let extra = tools.iter().map(|tool| tool.spec()).collect();
+    let (development, registry, store) = scripted_home(root, runtime, document, extra).await;
+    let mut deps = kernel_deps(root, store.clone(), registry, None, Some(development)).await;
+    deps.tools.extend(tools);
+    configure(&mut deps);
+    (Kernel::start(deps).await.unwrap(), store)
+}
+
+/// A node whose Kernel and Memories follow one registry; the provider serves both uses.
+pub async fn kernel_with_memory(
+    root: &Path,
+    provider: Arc<ScriptedProvider>,
+    document: serde_json::Value,
+    configure: impl FnOnce(&mut KernelDeps),
+) -> (Kernel, Arc<Memories>) {
+    let runtime = factory_runtime(fixture(provider.clone(), provider));
+    let (development, registry, store) =
+        scripted_home(root, runtime, document, memory_tool_specs().unwrap()).await;
+    let memories = open_memories(root, registry.clone()).await;
+    let mut deps = kernel_deps(
+        root,
+        store,
+        registry,
+        Some(memories.clone()),
+        Some(development),
+    )
+    .await;
+    configure(&mut deps);
+    (Kernel::start(deps).await.unwrap(), memories)
+}
+
+pub async fn finish(rx: &mut broadcast::Receiver<Entry>) -> Vec<Entry> {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let mut entries = vec![];
+        loop {
+            let entry = rx.recv().await.unwrap();
+            let ended = matches!(entry.body, EntryBody::RunEnded { .. });
+            entries.push(entry);
+            if ended {
+                return entries;
+            }
+        }
+    })
+    .await
+    .expect("Run did not end")
+}
+
+pub fn vectors(inputs: &[String], dimensions: usize) -> Vec<Vec<f32>> {
+    inputs
+        .iter()
+        .map(|text| {
+            let mut vector = vec![0.0f32; dimensions];
+            let chars: Vec<_> = text.chars().collect();
+            for pair in chars.windows(2) {
+                vector[((pair[0] as usize).wrapping_mul(31) + pair[1] as usize) % dimensions] +=
+                    1.0;
+            }
+            let norm = vector.iter().map(|n| n * n).sum::<f32>().sqrt();
+            if norm > 0.0 {
+                for value in &mut vector {
+                    *value /= norm;
+                }
+            } else {
+                vector[0] = 1.0;
+            }
+            vector
+        })
+        .collect()
+}
+
+pub fn is_reminder(entry: &Entry, id: ScheduleId) -> bool {
+    let EntryBody::EventConsumed { event } = &entry.body else {
+        return false;
+    };
+    matches!(event.body, EventBody::Reminder { schedule, .. } if schedule == id)
+}
+
+/// Supply the initial factory candidates at the host boundary; reopening only restores.
+pub async fn open_registry(
+    deps: RegistryDeps,
+    mut request: RegistrationRequest,
+) -> Result<Arc<Registry>, RegistryError> {
+    Registry::open(
+        deps,
+        |registered| async move {
+            for (name, plugin) in registered.plugins {
+                if plugin.factory.is_some() {
+                    request.plugins.entry(name).or_insert(PluginChange::Factory);
+                }
+            }
+            Ok::<_, RegistryError>(request)
+        },
+        |error| error,
+    )
+    .await
+}
+
+/// Tests offer candidates against the same accepted baseline a host would capture.
+pub async fn submit(
+    registry: &Registry,
+    mut request: RegistrationRequest,
+) -> Result<Registered, RegistryError> {
+    request.base = registry
+        .registered_intent(None)
+        .await
+        .unwrap()
+        .registration();
+    registry.register(request).await
+}
+
+pub fn configuration_source(document: serde_json::Value) -> ConfigurationSource {
+    ConfigurationSource {
+        source: ContentHash::of(document.to_string().as_bytes()),
+        document,
+    }
+}
+
+pub fn configuration_request(document: serde_json::Value) -> RegistrationRequest {
+    RegistrationRequest {
+        initiator: Initiator::Owner { reason: None },
+        configuration: Some(configuration_source(document)),
+        base: None,
+        plugins: Default::default(),
+    }
+}
+
+pub fn source_request(name: &str, bytes: &[u8]) -> RegistrationRequest {
+    RegistrationRequest {
+        initiator: Initiator::Owner { reason: None },
+        plugins: [(
+            name.parse().unwrap(),
+            PluginChange::Code {
+                source: ContentHash::of(bytes),
+                artifact: ArtifactSource::Bytes(bytes.into()),
+            },
+        )]
+        .into(),
+        base: None,
+        configuration: None,
+    }
+}
+
+pub fn credential(required: bool) -> Credential {
+    Credential {
+        name: "service".into(),
+        required,
+        placements: vec![Placement {
+            origin: None,
+            location: Location::Header(HeaderPlacement {
+                name: "authorization".into(),
+                prefix: "Bearer ".into(),
+            }),
+        }],
+    }
+}
+
+/// Kernel fixtures expose registry facts; the complete application status is covered by CLI tests.
+struct TestStatus(Arc<Registry>);
+
+#[async_trait]
+impl Tool for TestStatus {
+    fn code(&self) -> NativeCode {
+        NativeCode {
+            name: "test-status".into(),
+            version: "1".into(),
+        }
+    }
+    fn spec(&self) -> ToolSpec {
+        self_status_spec()
+    }
+    async fn call(
+        &self,
+        _ctx: CallContext,
+        _args: serde_json::Map<String, serde_json::Value>,
+    ) -> Outcome {
+        Outcome::Ok {
+            images: Vec::new(),
+            outgoing: None,
+            value: serde_json::json!(self.0.status().await.unwrap().plugins),
+        }
+    }
+}
+
+/// Routes each request to the provider scripted for its model.
+pub struct Models(pub std::collections::BTreeMap<&'static str, Arc<dyn Provider>>);
+
+#[async_trait]
+impl Provider for Models {
+    async fn complete(
+        &self,
+        settings: &ProviderSettings,
+        request: ProviderRequest,
+        record: Option<Recording>,
+    ) -> Result<Answered, StoreError> {
+        self.0[settings.model.as_str()]
+            .complete(settings, request, record)
+            .await
+    }
+}
+
+/// Reply candidates: the primary model under two names, which share one combination, then a
+/// backup model.
+pub fn candidates() -> serde_json::Value {
+    let mut document = configuration();
+    let endpoints = document["endpoint"].as_object_mut().unwrap();
+    let mut primary = endpoints.remove("reply").unwrap();
+    primary["model"] = "primary".into();
+    let mut backup = primary.clone();
+    backup["model"] = "backup".into();
+    endpoints.insert("primary-chat".into(), primary.clone());
+    endpoints.insert("primary-alias".into(), primary);
+    endpoints.insert("backup-chat".into(), backup);
+    document["profile"]["default"]["reply"] =
+        serde_json::json!(["primary-chat", "primary-alias", "backup-chat"]);
+    document
+}
+
+/// A provider that, while armed, holds one request until resumed, so a test can act mid-Round.
+pub struct PausedProvider {
+    pub provider: Arc<ScriptedProvider>,
+    /// Only requests for this model are held; any request when absent.
+    pub model: Option<&'static str>,
+    pub pause: AtomicBool,
+    pub entered: Notify,
+    pub resume: Notify,
+}
+
+impl PausedProvider {
+    pub fn new(provider: Arc<ScriptedProvider>, model: Option<&'static str>, armed: bool) -> Self {
+        Self {
+            provider,
+            model,
+            pause: AtomicBool::new(armed),
+            entered: Notify::new(),
+            resume: Notify::new(),
+        }
+    }
+}
+
+#[async_trait]
+impl Provider for PausedProvider {
+    async fn complete(
+        &self,
+        settings: &ProviderSettings,
+        request: ProviderRequest,
+        record: Option<Recording>,
+    ) -> Result<Answered, StoreError> {
+        if self.model.is_none_or(|model| settings.model == model)
+            && self.pause.swap(false, Ordering::SeqCst)
+        {
+            self.entered.notify_one();
+            self.resume.notified().await;
+        }
+        self.provider.complete(settings, request, record).await
+    }
+}
+
+/// A provider request held until the test answers it.
+pub struct Prompt {
+    pub request: ProviderRequest,
+    pub answer: tokio::sync::oneshot::Sender<Result<Completion, Failure>>,
+}
+
+impl Prompt {
+    pub fn respond(self, completion: Result<Completion, Failure>) {
+        assert!(self.answer.send(completion).is_ok());
+    }
+
+    pub fn contains(&self, text: &str) -> bool {
+        self.request
+            .messages
+            .iter()
+            .any(|message| message.joined_text().contains(text))
+    }
+}
+
+/// A provider that queues each request by model, so concurrent Sessions answer in any order.
+pub struct ProviderQueues(pub HashMap<String, tokio::sync::mpsc::UnboundedSender<Prompt>>);
+
+#[async_trait]
+impl Provider for ProviderQueues {
+    async fn complete(
+        &self,
+        settings: &ProviderSettings,
+        request: ProviderRequest,
+        _record: Option<Recording>,
+    ) -> Result<Answered, StoreError> {
+        let (answer, receive) = tokio::sync::oneshot::channel();
+        assert!(
+            self.0[&settings.model]
+                .send(Prompt { request, answer })
+                .is_ok()
+        );
+        Ok(Answered {
+            result: receive.await.unwrap().map_err(CompleteError::from),
+            origin: None,
+        })
+    }
+}

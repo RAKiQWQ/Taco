@@ -1,10 +1,10 @@
 # 使用与渠道指南
 
-本文档说明 Enco 的日常命令、多模态输入输出、对话回溯、Telegram、Discord 与 QQ 渠道接入，以及配置和插件的登记与回退。配置字段的完整示例见 [examples/deepseek-gemini.toml](../examples/deepseek-gemini.toml)，插件目录结构见 [plugins/README.md](../plugins/README.md)。
+本文档说明 Taco 的日常命令、多模态输入输出、对话回溯、Telegram、Discord 与 QQ 渠道接入，以及配置和插件的登记与回退。配置字段的完整示例见 [examples/deepseek-gemini.toml](../examples/deepseek-gemini.toml)，插件目录结构见 [plugins/README.md](../plugins/README.md)。
 
 ## 目录与常用命令
 
-默认主目录为 `~/.enco`（可通过环境变量 `ENCO_HOME` 修改）：
+默认主目录为 `~/.taco`（可通过环境变量 `TACO_HOME` 修改）：
 
 - `config.toml`：模型 endpoint、profile、记忆与渠道配置
 - `AGENTS.md`：关于主人的常驻说明，每个 Round 开始时读取，只给启用主人上下文的 Session
@@ -13,32 +13,32 @@
 - `sdk/`：随宿主分发的插件 SDK
 - `manual/`：由宿主根据当前运行代际自动生成的只读手册
 - `workspace/`：新 Session 的默认工作目录
-- `.data/`：Enco 的持久库（SQLite、内容寻址 blob、制品与已登记意图）。`blobs/` 只放 Agent 按路径读取的内容，例如附件、图片与过长的工具结果；模型服务与渠道的原始响应作为映射证据压缩存在库里。数据库模式版本是 24：打开版本 23 的库时，Enco 先在旁边写一份完整的副本（`enco.db.v23-<时间>`），再在一个事务里升级，并核对升级后的事实与原来一致，不一致就不升级、库保持原样；更早的版本需要新库或由主人迁移。
+- `.data/`：Taco 的持久库（SQLite、内容寻址 blob、制品与已登记意图）。`blobs/` 只放 Agent 按路径读取的内容，例如附件、图片与过长的工具结果；模型服务与渠道的原始响应作为映射证据压缩存在库里。数据库模式版本是 24：打开版本 23 的库时，Taco 先在旁边写一份完整的副本（`taco.db.v23-<时间>`），再在一个事务里升级，并核对升级后的事实与原来一致，不一致就不升级、库保持原样；更早的版本需要新库或由主人迁移。
 
-`config.toml` 中每个模型 endpoint 用 `plugin` 选定协议，`base_url` 是 HTTP(S) 服务地址，可以带路径，不能带凭证、query 或 fragment，渠道的 `base_url` 也是这样：`openai-compatible` 与 `deepseek` 走 Chat Completions，`openai-responses` 走 OpenAI Responses，`anthropic` 走 Anthropic Messages，`gemini` 走 Gemini Generate Content。`options` 里的字段按各家 API 的原名并进请求，例如 Anthropic 的 `thinking` 与 `output_config`、Responses 的 `reasoning`，但不能覆盖插件自己写的字段，也不能写插件保留的字段，例如 Chat 的 `stream_options` 与 Responses 的 `previous_response_id`。`openai-responses` 按每个会话不变的开头（模型、工具、开头的 system 消息与第一条 user 消息）算出 `prompt_cache_key`，同一会话的请求因此落在同一份提示缓存上，经过中转时也一样。补全请求默认流式：服务边生成边发，Enco 读完整份回复再解读，所以经过中转与 CDN 时，连接不会因为长时间没有数据被中间的代理断开；5 分钟收不到任何数据算超时，整个请求最多 30 分钟。`options` 写 `"stream": false` 改为非流式，用于不支持流式的兼容服务，回复整段到齐才返回，最多等 10 分钟；Chat Completions 的服务流式时不给用量会报 `missing usage`，也用这个选项解决。每种协议的配置示例见 [examples/](../examples/)。
+`config.toml` 中每个模型 endpoint 用 `plugin` 选定协议，`base_url` 是 HTTP(S) 服务地址，可以带路径，不能带凭证、query 或 fragment，渠道的 `base_url` 也是这样：`openai-compatible` 与 `deepseek` 走 Chat Completions，`openai-responses` 走 OpenAI Responses，`anthropic` 走 Anthropic Messages，`gemini` 走 Gemini Generate Content。`options` 里的字段按各家 API 的原名并进请求，例如 Anthropic 的 `thinking` 与 `output_config`、Responses 的 `reasoning`，但不能覆盖插件自己写的字段，也不能写插件保留的字段，例如 Chat 的 `stream_options` 与 Responses 的 `previous_response_id`。`openai-responses` 按每个会话不变的开头（模型、工具、开头的 system 消息与第一条 user 消息）算出 `prompt_cache_key`，同一会话的请求因此落在同一份提示缓存上，经过中转时也一样。补全请求默认流式：服务边生成边发，Taco 读完整份回复再解读，所以经过中转与 CDN 时，连接不会因为长时间没有数据被中间的代理断开；5 分钟收不到任何数据算超时，整个请求最多 30 分钟。`options` 写 `"stream": false` 改为非流式，用于不支持流式的兼容服务，回复整段到齐才返回，最多等 10 分钟；Chat Completions 的服务流式时不给用量会报 `missing usage`，也用这个选项解决。每种协议的配置示例见 [examples/](../examples/)。
 
 ### CLI 命令
 
 | 用途 | 命令 |
 |---|---|
-| 初始化主目录与 SDK | `enco init` |
-| 启动后台守护进程 | `enco serve` |
-| 进入交互式终端对话 | `enco chat [--session <name>]` |
-| 发送单条消息或文件 | `enco send [--session <name>] [--wait] [--file <path> ...] [text]` |
-| 查看运行中、已登记与 home 三层状态 | `enco status [--json]` |
-| 构建并登记改动过的配置与插件源码 | `enco apply [--reason "..."] [--json]` |
-| 查看登记历史或对比差异 | `enco history [--from <point>] [--to <point>] [--json]` |
-| 将 home 中的文件还原到某次登记 | `enco rewind <registration> [config.toml \| plugins/<name> ...]` |
-| 机械回退最近一次登记中仍在生效的部分 | `enco rollback` |
-| 创建工具插件骨架或导出出厂插件源码 | `enco plugin scaffold <name>` |
-| 改名已登记的插件并保留身份与历史 | `enco plugin rename <name> <to> [--reason "..."]` |
-| 查看会话列表、日志或检视某次模型请求 | `enco sessions [--archived]`、`enco log [--session <name-or-id>]`、`enco inspect [--session <name-or-id>] [--attempt <id>]` |
-| 取消当前 Run 或叫停会话子树 | `enco cancel [--session <name>]`、`enco halt [--session <name>]` |
-| 单向归档会话及其子树 | `enco archive <session>` |
-| 将对话回溯到指定日志位置 | `enco backtrack [--session <name>] <epoch>:<seq>` |
-| 设置会话工作目录 | `enco working-dir <session> <path>` |
-| 切换会话 profile 或安全模式 | `enco profile <session> <profile>`、`enco safe-mode <on\|off>` |
-| 查看或取消定时任务、遗忘记忆 | `enco schedules [--cancel <id>]`、`enco memory [--forget <id>]` |
+| 初始化主目录与 SDK | `taco init` |
+| 启动后台守护进程 | `taco serve` |
+| 进入交互式终端对话 | `taco chat [--session <name>]` |
+| 发送单条消息或文件 | `taco send [--session <name>] [--wait] [--file <path> ...] [text]` |
+| 查看运行中、已登记与 home 三层状态 | `taco status [--json]` |
+| 构建并登记改动过的配置与插件源码 | `taco apply [--reason "..."] [--json]` |
+| 查看登记历史或对比差异 | `taco history [--from <point>] [--to <point>] [--json]` |
+| 将 home 中的文件还原到某次登记 | `taco rewind <registration> [config.toml \| plugins/<name> ...]` |
+| 机械回退最近一次登记中仍在生效的部分 | `taco rollback` |
+| 创建工具插件骨架或导出出厂插件源码 | `taco plugin scaffold <name>` |
+| 改名已登记的插件并保留身份与历史 | `taco plugin rename <name> <to> [--reason "..."]` |
+| 查看会话列表、日志或检视某次模型请求 | `taco sessions [--archived]`、`taco log [--session <name-or-id>]`、`taco inspect [--session <name-or-id>] [--attempt <id>]` |
+| 取消当前 Run 或叫停会话子树 | `taco cancel [--session <name>]`、`taco halt [--session <name>]` |
+| 单向归档会话及其子树 | `taco archive <session>` |
+| 将对话回溯到指定日志位置 | `taco backtrack [--session <name>] <epoch>:<seq>` |
+| 设置会话工作目录 | `taco working-dir <session> <path>` |
+| 切换会话 profile 或安全模式 | `taco profile <session> <profile>`、`taco safe-mode <on\|off>` |
+| 查看或取消定时任务、遗忘记忆 | `taco schedules [--cancel <id>]`、`taco memory [--forget <id>]` |
 
 ## 会话、多模态与回溯
 
@@ -48,13 +48,13 @@
 
 默认 composer 用服务商回报的用量衡量上下文的长度，只估算最近一次完成的请求之后新增的部分；拿不到可用的回报时（例如工具变了，或回报来自另一个模型），按整份内容估算。
 
-服务商以超长拒绝请求时，composer 按被拒那份请求的比例缩小后重发给同一个模型：服务说出它数到的数与上限时按两者之比，否则砍一半。同一个服务上的压缩请求也按这次拒绝缩小。切掉的是最早的完整 Round：能压缩就压进摘要，一次压不完就带着上一份摘要接着压，直到放得下，压缩之后至少留下一条消息；不能压缩就这次不带上，原因写进计划，并告诉 Agent 完整的对话仍有记录、可以用 `enco log` 查看。不带上的只能是这次 Run 之前的对话：这次 Run 的工具往来记着已经发生的效果，只能压缩，不能省略；这次 Run 自己就放不下时以 `context.overflow` 失败。每个 Round 至多缩小重发 3 次，仍被拒也以 `context.overflow` 失败。服务实际接受的上限加上输出预留小于配置的窗口时，`/status` 会写明是哪个 endpoint，提示调小它的 `window_tokens`；之后这个 endpoint 回答过比那个上限更长的请求，提示就消失。
+服务商以超长拒绝请求时，composer 按被拒那份请求的比例缩小后重发给同一个模型：服务说出它数到的数与上限时按两者之比，否则砍一半。同一个服务上的压缩请求也按这次拒绝缩小。切掉的是最早的完整 Round：能压缩就压进摘要，一次压不完就带着上一份摘要接着压，直到放得下，压缩之后至少留下一条消息；不能压缩就这次不带上，原因写进计划，并告诉 Agent 完整的对话仍有记录、可以用 `taco log` 查看。不带上的只能是这次 Run 之前的对话：这次 Run 的工具往来记着已经发生的效果，只能压缩，不能省略；这次 Run 自己就放不下时以 `context.overflow` 失败。每个 Round 至多缩小重发 3 次，仍被拒也以 `context.overflow` 失败。服务实际接受的上限加上输出预留小于配置的窗口时，`/status` 会写明是哪个 endpoint，提示调小它的 `window_tokens`；之后这个 endpoint 回答过比那个上限更长的请求，提示就消失。
 
 压缩阈值可以按 profile 设置，例如 `composer = { plugin = "composer", options = { compact_at = 60 } }`。`compact_at` 是回复模型上下文窗口的百分比，取值 1 到 100，默认 80。压缩后原样保留的最近对话约为阈值的 3/8，默认约占窗口的 30%。安全模式使用默认阈值。
 
-关于主人的偏好与全局规矩写在 `AGENTS.md`，只给 `owner_context` 未关闭的会话；关于某个角色做什么、怎样做写在 `profiles/<名字>.md`，与 `AGENTS.md` 叠加且更具体（`owner_context = false` 的群会话同样生效），直接编辑文件即可在下一个 Round 生效。每个会话另有自己的工作目录（新建时为 `workspace/`），文件工具、`message_send` 的相对路径与 `shell_exec` 的默认目录都以它为起点，用 `enco working-dir <session> <path>` 修改：相对路径按执行命令时的当前目录补全，设置时不检查目录，用到时目录不可用，相关的调用才失败。`enco working-dir` 与 `enco profile` 在接纳时就返回，从会话的下一个 Round 起生效，会话空闲时立即生效；待生效的改变在 `/status` 中立刻可见。
+关于主人的偏好与全局规矩写在 `AGENTS.md`，只给 `owner_context` 未关闭的会话；关于某个角色做什么、怎样做写在 `profiles/<名字>.md`，与 `AGENTS.md` 叠加且更具体（`owner_context = false` 的群会话同样生效），直接编辑文件即可在下一个 Round 生效。每个会话另有自己的工作目录（新建时为 `workspace/`），文件工具、`message_send` 的相对路径与 `shell_exec` 的默认目录都以它为起点，用 `taco working-dir <session> <path>` 修改：相对路径按执行命令时的当前目录补全，设置时不检查目录，用到时目录不可用，相关的调用才失败。`taco working-dir` 与 `taco profile` 在接纳时就返回，从会话的下一个 Round 起生效，会话空闲时立即生效；待生效的改变在 `/status` 中立刻可见。
 
-定时提醒由 Agent 用 `schedule_create` 建立，属于建立它的会话，Agent 也只能取消本会话的定时。`enco schedules` 列出未归档会话中仍有效的定时；`enco schedules --cancel <id>` 被接纳后就不再有新的提醒，会话在下一个 Round 边界记下这次取消，空闲时立即记下。
+定时提醒由 Agent 用 `schedule_create` 建立，属于建立它的会话，Agent 也只能取消本会话的定时。`taco schedules` 列出未归档会话中仍有效的定时；`taco schedules --cancel <id>` 被接纳后就不再有新的提醒，会话在下一个 Round 边界记下这次取消，空闲时立即记下。
 
 ### Session 委派、叫停与归档
 
@@ -62,29 +62,29 @@ Agent 可以用 `session_send(to, text, profile)` 把任务委派给子 Session�
 
 `[run]` 中的 `max_depth`（默认 1，根深度为 0）限制最大委派层级，`max_concurrent_children`（默认 4）限制本节点同时运行的子 Session 数，超出时按到达顺序排队等待名额，根 Session 不排队。
 
-你可以用 `enco chat --session main/research` 或渠道中的 `/session main/research` 直接与已有的子 Session 对话（子 Session 只能由父创建，切到不存在的子 Session 会被拒绝）。直接发消息会把它的回复去向切给你，父下次向它发消息时再回到父。
+你可以用 `taco chat --session main/research` 或渠道中的 `/session main/research` 直接与已有的子 Session 对话（子 Session 只能由父创建，切到不存在的子 Session 会被拒绝）。直接发消息会把它的回复去向切给你，父下次向它发消息时再回到父。
 
-- `enco cancel [--session <name>]` 或 `/cancel`：只停止当前这一个 Run，后台运行的子 Session 不受影响。
-- `enco halt [--session <name>]` 或 `/halt [<name>]`（`enco chat` 中输入 `/halt`）：叫停该 Session 及整棵子树，等待工作静止，此前未回答的输入不再回答；之后发消息即可继续。
-- `enco archive <name>` 或 `/archive <name>`：单向归档不需要的 Session 及其子树，停止接收输入、叫停工作并释放名字与定时提醒。归档不可恢复，必须给出名字；渠道中不带名字的 `/archive` 只列出可归档的 Session。群聊里的命令只作用于群自己的 Session：可以发不带名字的 `/halt`，按名字叫停与归档在私聊中进行。
+- `taco cancel [--session <name>]` 或 `/cancel`：只停止当前这一个 Run，后台运行的子 Session 不受影响。
+- `taco halt [--session <name>]` 或 `/halt [<name>]`（`taco chat` 中输入 `/halt`）：叫停该 Session 及整棵子树，等待工作静止，此前未回答的输入不再回答；之后发消息即可继续。
+- `taco archive <name>` 或 `/archive <name>`：单向归档不需要的 Session 及其子树，停止接收输入、叫停工作并释放名字与定时提醒。归档不可恢复，必须给出名字；渠道中不带名字的 `/archive` 只列出可归档的 Session。群聊里的命令只作用于群自己的 Session：可以发不带名字的 `/halt`，按名字叫停与归档在私聊中进行。
 
-`enco status` 按树显示未归档 Session 的 profile、工作目录与运行、等待名额、停止或空闲状态；`enco sessions` 输出未归档 Session 的 JSON 列表，`enco sessions --archived` 输出已归档的 Session。归档后日志仍保留，可按 ID 用 `enco log --session <id>` 与 `enco inspect --session <id>` 查看；当名字只对应已归档的 Session 时，命令会报错并列出它们的 ID。
+`taco status` 按树显示未归档 Session 的 profile、工作目录与运行、等待名额、停止或空闲状态；`taco sessions` 输出未归档 Session 的 JSON 列表，`taco sessions --archived` 输出已归档的 Session。归档后日志仍保留，可按 ID 用 `taco log --session <id>` 与 `taco inspect --session <id>` 查看；当名字只对应已归档的 Session 时，命令会报错并列出它们的 ID。
 
 ### 文件与图片
 
-聊天里发来的附件和 `enco send --file <path>` 附上的文件都会存进 Enco 的库，交给 Agent。`--file` 可以重复使用，也可以不附文字，例如 `enco send --file report.pdf` 或 `enco send --file photo.png`。
+聊天里发来的附件和 `taco send --file <path>` 附上的文件都会存进 Taco 的库，交给 Agent。`--file` 可以重复使用，也可以不附文字，例如 `taco send --file report.pdf` 或 `taco send --file photo.png`。
 
 附件是否作为图片保存，由文件的字节决定：PNG、JPEG 或 WebP，且不超过 10 MiB。补全 endpoint 默认只接受文本，开启 `accepts = ["image"]` 后，composer 可以把图片随请求发送，单次请求的图片合计上限为 32 MiB。
 
-其余文件，包括 PDF、语音、视频、超过 10 MiB 的照片、HEIC 和 GIF，Enco 把名字、大小和本地路径交给 Agent，由它用工具读取、转换格式或缩小。名字取聊天协议给出的文件名，没有时写它是什么，例如 `voice message`；CLI 用本地文件名。
+其余文件，包括 PDF、语音、视频、超过 10 MiB 的照片、HEIC 和 GIF，Taco 把名字、大小和本地路径交给 Agent，由它用工具读取、转换格式或缩小。名字取聊天协议给出的文件名，没有时写它是什么，例如 `voice message`；CLI 用本地文件名。
 
 从聊天里取回的文件最大 32 MiB，Telegram 另限 20 MB，QQ 约 24 MiB。位置、投票、卡片等不是文件的内容只保留说明；超出上限或取不回的附件，Agent 会看到原因。群聊开启 `/everyone on` 后，群成员发来的文件同样收下。
 
-执行任务期间，Agent 可以通过 `message_send` 主动向你汇报进度或发送文件（支持 Markdown `text`、上限 50 MB 的单个 `file` 路径，或两者一起发），发送目标跟随当前会话的回复去向。Telegram 会直接展示受支持的媒体或发送原文件，`enco chat` 则打印本地文件路径；投递失败会在 `self_status` 中报告。
+执行任务期间，Agent 可以通过 `message_send` 主动向你汇报进度或发送文件（支持 Markdown `text`、上限 50 MB 的单个 `file` 路径，或两者一起发），发送目标跟随当前会话的回复去向。Telegram 会直接展示受支持的媒体或发送原文件，`taco chat` 则打印本地文件路径；投递失败会在 `self_status` 中报告。
 
 ### 会话状态与压缩
 
-Telegram、Discord 与 QQ 中，主人可以用 `/status` 查看当前会话的 Session、profile、工作目录和运行状态，以及最近一次回复请求回报的上下文用量与缓存命中率。用量对应那次请求，之后发生过压缩时会注明；还没有请求时也会直说。私聊里还显示 Enco 的版本与需要处理的情况。
+Telegram、Discord 与 QQ 中，主人可以用 `/status` 查看当前会话的 Session、profile、工作目录和运行状态，以及最近一次回复请求回报的上下文用量与缓存命中率。用量对应那次请求，之后发生过压缩时会注明；还没有请求时也会直说。私聊里还显示 Taco 的版本与需要处理的情况。
 
 `/compact` 要求在下一个 Run 开始时先压缩对话，不打断正在运行的 Run，也不取代此前未处理的输入。没有可以压缩的内容时，回执会直说。
 
@@ -92,7 +92,7 @@ Telegram、Discord 与 QQ 中，主人可以用 `/status` 查看当前会话的 
 
 ### 对话回溯
 
-聊歪了或者想换个方向重来时，可以在 Telegram 里回复那条消息发送 `/backtrack`，在 Discord 消息右键菜单里点击 **Backtrack here**，或者先用 `enco log` 查到条目的 `pos` 再执行 `enco backtrack <epoch>:<seq>`。对话会直接从那条消息往后接；如果退回的是你自己的消息，Agent 会重新回答一次。后面的消息仍留在日志里，随时可以再跳回去。回溯只移动对话位置，不会撤销文件、记忆、定时或插件的修改，系统也会把这一点明确告诉 Agent。
+聊歪了或者想换个方向重来时，可以在 Telegram 里回复那条消息发送 `/backtrack`，在 Discord 消息右键菜单里点击 **Backtrack here**，或者先用 `taco log` 查到条目的 `pos` 再执行 `taco backtrack <epoch>:<seq>`。对话会直接从那条消息往后接；如果退回的是你自己的消息，Agent 会重新回答一次。后面的消息仍留在日志里，随时可以再跳回去。回溯只移动对话位置，不会撤销文件、记忆、定时或插件的修改，系统也会把这一点明确告诉 Agent。
 
 在 Telegram、Discord 与 QQ 里，`/clear` 将当前对话回溯到开头，下一条消息从空白对话重新开始。正在运行的 Run 随之停下，此前未处理的输入不再回答。Session 的名字、profile、工作目录和子 Session 不变，记忆也保留。原记录仍在日志中，对清空前 Agent 的最后一条回复使用 `/backtrack`，即可回到清空之前。
 
@@ -123,7 +123,7 @@ Telegram、Discord 与 QQ 中，主人可以用 `/status` 查看当前会话的 
 QQ 个人号通过主人自行部署的 [SnowLuma](https://github.com/SnowLuma/SnowLuma) 接入。此接入方式非腾讯官方支持，请使用小号，账号可能被风控或封禁。
 
 1. 部署 SnowLuma 并在 QQ 客户端扫码登录小号。在 SnowLuma 的 HTTP 服务上打开 `enableWebSocket`，设置 `accessToken`，将 `messageFormat` 设为 `array`；HTTP 动作和 `/event` WebSocket 使用同一个端口。
-2. 在启动 Enco 的环境中导出 `ONEBOT_ACCESS_TOKEN`，值与该 HTTP 服务的 `accessToken` 相同。
+2. 在启动 Taco 的环境中导出 `ONEBOT_ACCESS_TOKEN`，值与该 HTTP 服务的 `accessToken` 相同。
 3. 配置连接，`owner` 填主人的 QQ 号：
 
 ```toml
@@ -136,13 +136,13 @@ context = 0
 # group_profile = "group"
 ```
 
-`base_url` 使用实际启用 WebSocket 的 HTTP 服务地址。SnowLuma 与 Enco 部署在同一台机器时，只监听本机地址。启用群聊时，按下文配置独立的 `group_profile`。
+`base_url` 使用实际启用 WebSocket 的 HTTP 服务地址。SnowLuma 与 Taco 部署在同一台机器时，只监听本机地址。启用群聊时，按下文配置独立的 `group_profile`。
 
 私聊使用文字命令 `/session`、`/cancel`、`/halt [<name>]`、`/archive <name>`、`/backtrack`；群里发送 `/everyone on|off` 开关成员提问。私聊和群里都可以用 `/status`、`/compact` 与 `/clear`（见「会话状态与压缩」）。引用一条消息并发送 `/backtrack` 即可回溯。普通群消息以 @ bot 为准；QQ 引用回复通常附带 @，手动删除它之后就不触发提问。其他人的命令静默忽略，带附件的文字按普通消息处理。
 
 回复以 Markdown 原文发送，长文字分段，图片随文字发送，其他文件单独上传。发送节奏由 `onebot` 插件给出，初始最短间隔 1.5 秒，再增加至多 1.5 秒随机延迟。Run 进行时，手机 QQ 私聊显示可能短暂间断的「正在输入」；Mac QQ 与群聊不显示，取消使用 `/cancel`。
 
-Enco 停止或重连期间发来的 QQ 消息需要重发。SnowLuma 尚未就绪或 QQ 掉线后重新登录时，渠道会自动重试连接；最近的打开失败可在 `enco status` 查看。
+Taco 停止或重连期间发来的 QQ 消息需要重发。SnowLuma 尚未就绪或 QQ 掉线后重新登录时，渠道会自动重试连接；最近的打开失败可在 `taco status` 查看。
 
 ### 回复与转发的内容
 
@@ -156,7 +156,7 @@ Telegram 与 Discord 使用消息里自带的引用内容。QQ 会读取 SnowLum
 
 ### 实时进度
 
-任务运行期间，进度显示耗时，以及最近五个工具的名字、必填参数的值与结局。Telegram 私聊在等回复时用带停止按钮的草稿显示进度，按下即可取消当前 Run，回复送达后草稿消失；沉默结束不留消息，草稿最多再保留 30 秒。Telegram 群与 Discord 使用带 `Cancel` 按钮的进度卡，同时显示「正在输入」，回复送达后删除卡片。渠道状态以及最近失败或未知的投递都可以在 `enco status` 中查看。
+任务运行期间，进度显示耗时，以及最近五个工具的名字、必填参数的值与结局。Telegram 私聊在等回复时用带停止按钮的草稿显示进度，按下即可取消当前 Run，回复送达后草稿消失；沉默结束不留消息，草稿最多再保留 30 秒。Telegram 群与 Discord 使用带 `Cancel` 按钮的进度卡，同时显示「正在输入」，回复送达后删除卡片。渠道状态以及最近失败或未知的投递都可以在 `taco status` 中查看。
 
 ### 子会话与接管
 
@@ -164,7 +164,7 @@ Telegram 与 Discord 使用消息里自带的引用内容。QQ 会读取 SnowLum
 
 在子话题或子区里直接说话就是接管它，回复会留在那里；父之后再派任务时，回复回到父，进度仍显示在子会话。子会话里的 `/cancel` 取消该 Session 当前的 Run，不带名字的 `/halt` 叫停它的子树。
 
-归档子 Session 会自动删除 Telegram 中的子话题（包括消息），或归档并锁定 Discord 中的子区；过程仍可用 `enco log` 查看。主人自己开的会话不会被删除，用 `/session` 改绑给别的 Session 的子会话也不会。连接配置设 `show_children = false` 可关闭自动建立新的子会话，已经建立的照常显示到归档；也可以直接删掉某个子话题，使它不再显示、不再重建。
+归档子 Session 会自动删除 Telegram 中的子话题（包括消息），或归档并锁定 Discord 中的子区；过程仍可用 `taco log` 查看。主人自己开的会话不会被删除，用 `/session` 改绑给别的 Session 的子会话也不会。连接配置设 `show_children = false` 可关闭自动建立新的子会话，已经建立的照常显示到归档；也可以直接删掉某个子话题，使它不再显示、不再重建。
 
 ### 群聊与服务器频道隔离
 
@@ -176,10 +176,47 @@ Telegram 与 Discord 使用消息里自带的引用内容。QQ 会读取 SnowLum
 
 ## 开发与管理插件
 
-每个插件放在 `plugins/<名字>/` 下，是以 `../../sdk` 为路径依赖的独立 Cargo 工作区，由目录自己的 `.gitignore` 决定哪些文件计入源码，不需要 Git。运行 `enco plugin scaffold <名字>` 可以生成新的工具插件骨架；如果传入的是 `composer` 这类出厂插件名，则会导出它随宿主分发的源码，从下一次 apply 起用这个目录接管出厂代码，删掉目录再 apply 就回到出厂版本。
+每个插件放在 `plugins/<名字>/` 下，是以 `../../sdk` 为路径依赖的独立 Cargo 工作区，由目录自己的 `.gitignore` 决定哪些文件计入源码，不需要 Git。运行 `taco plugin scaffold <名字>` 可以生成新的工具插件骨架；如果传入的是 `composer` 这类出厂插件名，则会导出它随宿主分发的源码，从下一次 apply 起用这个目录接管出厂代码，删掉目录再 apply 就回到出厂版本。
 
-改好插件源码或 `config.toml` 后，执行 `enco apply --reason "说明修改意图"`，把所有发生变化的意图一次性构建并登记入库（主人可以省略理由，Agent 调用 `self_apply` 时必填）。重启服务会直接恢复已登记的状态。
+改好插件源码或 `config.toml` 后，执行 `taco apply --reason "说明修改意图"`，把所有发生变化的意图一次性构建并登记入库（主人可以省略理由，Agent 调用 `self_apply` 时必填）。重启服务会直接恢复已登记的状态。
 
-已接纳的源码与配置保存在 Enco 自己的内容库里。`enco history` 列出历次登记，`enco history --to <登记编号>` 查看单次改动，`enco history --to home` 查看手头还没登记的修改。想把文件退回某次登记时的状态，运行 `enco rewind <登记编号> [config.toml | plugins/<名字> ...]`，核对文件后再 apply。不指定路径时只还原那次登记之后改过的单元，且拒绝覆盖未登记的修改；显式写出路径则允许覆盖（被忽略的文件始终保留，含忽略文件的目录不会被删除，插件也保持当前名字）。Agent 通过 `self_history` 与 `self_rewind` 使用同一入口。
+已接纳的源码与配置保存在 Taco 自己的内容库里。`taco history` 列出历次登记，`taco history --to <登记编号>` 查看单次改动，`taco history --to home` 查看手头还没登记的修改。想把文件退回某次登记时的状态，运行 `taco rewind <登记编号> [config.toml | plugins/<名字> ...]`，核对文件后再 apply。不指定路径时只还原那次登记之后改过的单元，且拒绝覆盖未登记的修改；显式写出路径则允许覆盖（被忽略的文件始终保留，含忽略文件的目录不会被删除，插件也保持当前名字）。Agent 通过 `self_history` 与 `self_rewind` 使用同一入口。
 
-如果只是线上出了问题想立刻恢复运行状态，`enco rollback` 可以按登记把仍在生效的部分直接退回去，不需要重新走 Cargo 构建或模型调用。
+如果只是线上出了问题想立刻恢复运行状态，`taco rollback` 可以按登记把仍在生效的部分直接退回去，不需要重新走 Cargo 构建或模型调用。
+
+## 1c1g 低配主机与远程算力卸载（`[offload]`）
+
+在 1 vCPU / 1 GiB RAM 主机上运行 Taco 时，可以通过 `config.toml` 中的 `[offload]` 把插件编译与重负载 Shell 命令卸载到 [Fly.io Sprites](https://fly.io/sprites) 或任意外部 Linux SSH 主机（完整示例见 [`examples/low-resource-sprites.toml`](../examples/low-resource-sprites.toml)）：
+
+```toml
+[offload]
+build = "remote"  # 插件编译走远程 VM；省略 [offload] 时默认为 "local"
+shell = true      # 允许 shell_exec 使用 target = "remote"
+
+[offload.backend]
+kind = "sprites"
+sprite = "taco-builder"
+token_env = "SPRITES_TOKEN"
+auto_create = true
+auto_bootstrap_toolchain = true
+```
+
+- 启动 `taco serve` 前导出 `export SPRITES_TOKEN=...`，此后 `taco apply` 与 Agent 调用 `self_apply` 时都会自动将嵌入式 SDK 与插件源码同步至 Sprite 编译并取回 `.wasm`，1c1g 主机无需安装 `rustup` 或 `cargo`。
+- Agent 执行大型构建或测试时，可调用 `shell_exec` 并传入 `target = "remote"`、`upload`、`download` 以及可选的 `checkpoint`（在执行前为 Sprite 创建写时复制快照）。
+
+## 主动性配置、渐进式技能与记事本（`[proactive]`）
+
+开启 `[proactive]` 后，Taco 会在目标会话空闲时按周期投递非交互 `Pulse` 事件（无事汇报时自动以 `reply_skip` 静默收尾）：
+
+```toml
+[proactive]
+enabled = true
+session = "main"
+pulse_interval_minutes = 30
+min_idle_minutes = 10
+curate_interval_hours = 12
+quiet_hours = "23:00-08:00"
+```
+
+- **技能目录**：位于 `~/.taco/skills/<name>/SKILL.md`（每个 `SKILL.md` 顶部需带 `name` 与不超过 80 字的单行 `description` YAML 头）。常驻上下文仅注入摘要索引，Agent 通过 `skill_view` 按需加载全文或 `references/*`，并通过 `skill_manage` 创建、修补、归档与恢复技能。
+- **跨轮次记事本**：Agent 通过 `notepad` 工具（存储于 `~/.taco/.data/notepad.db`，单键上限 16 KiB、单主题上限 64 KiB，默认主题 `pulse`）持久化巡检水位线、游标与待办事项。

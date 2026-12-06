@@ -1,8 +1,8 @@
 //! Chooses whole image entries newest first and describes every owner attachment.
 use crate::composer::*;
 use crate::{key, limits::*, tokens};
-use enco_sdk::types::{Unviewable, UnviewableReason};
 use std::collections::BTreeSet;
+use taco_sdk::types::{Unviewable, UnviewableReason};
 
 pub(super) fn selected(input: &ComposeInput, omitted: &mut Vec<Omission>) -> BTreeSet<(u64, u64)> {
     let accepts = input.reply.accepts.contains(&Modality::Image);
@@ -80,7 +80,7 @@ pub(super) fn file_description(file: &FileRef) -> String {
 
 pub(super) fn unviewable(attachment: &Unviewable) -> String {
     let reason = match &attachment.reason {
-        UnviewableReason::Unsupported => "Enco cannot read this kind of content",
+        UnviewableReason::Unsupported => "Taco cannot read this kind of content",
         UnviewableReason::Unavailable(message) => message,
     };
     format!("[not shown: {}; {reason}]", attachment.what)

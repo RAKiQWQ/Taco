@@ -4,8 +4,8 @@ use crate::composer::*;
 use crate::{estimate_tokens, limits::*, recovery};
 use chrono::Utc;
 use chrono_tz::Tz;
-use enco_sdk::types::Role;
 use std::path::Path;
+use taco_sdk::types::Role;
 
 /// The owner instructions, relative to the home.
 const OWNER_FILE: &str = "AGENTS.md";
@@ -203,7 +203,7 @@ pub(super) fn profiles(input: &ComposeInput) -> Option<String> {
 pub(super) fn memory_source(memory: &Memory) -> Source {
     Source {
         id: format!("memory:{}", memory.id),
-        hash: enco_sdk::source_hash(&memory.text),
+        hash: taco_sdk::source_hash(&memory.text),
     }
 }
 
@@ -268,7 +268,7 @@ fn append_instructions(
         section(text, &format!("{label} ({file})"), instructions);
         sources.push(Source {
             id: source,
-            hash: enco_sdk::source_hash(instructions),
+            hash: taco_sdk::source_hash(instructions),
         });
     } else {
         omitted.push(Omission {

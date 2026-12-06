@@ -6,5 +6,5 @@
 - 参考汇率是中间价，银行换汇和刷卡的实际汇率会差一些；大额换汇以银行报价为准。
 - 想加缓存或者别的数据源时再说，目前一次查询一个请求就够了。
 
-<!-- enco:generated:begin -->
-<!-- enco:generated:end -->
+<!-- taco:generated:begin -->
+<!-- taco:generated:end -->

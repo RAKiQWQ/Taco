@@ -6,7 +6,7 @@ mod measurement;
 mod overflow;
 mod silence;
 use crate::composer::*;
-use enco_sdk::types::{Datetime, ImageFormat, QuoteKind, Role, Unviewable, UnviewableReason};
+use taco_sdk::types::{Datetime, ImageFormat, QuoteKind, Role, Unviewable, UnviewableReason};
 
 fn pos(seq: u64) -> LogPos {
     LogPos { epoch: 1, seq }
@@ -36,7 +36,7 @@ fn input() -> ComposeInput {
         session: Session {
             working_dir: WorkingDir {
                 node: "node".into(),
-                path: "/enco/workspace".into(),
+                path: "/taco/workspace".into(),
             },
             parent: None,
             id: "session".into(),
@@ -45,7 +45,7 @@ fn input() -> ComposeInput {
             created_at: datetime("2026-10-01T00:00:00Z"),
         },
         timezone: "America/New_York".into(),
-        home: "/home/enco".into(),
+        home: "/home/taco".into(),
         transcript: Transcript {
             summary: None,
             items: vec![],
@@ -271,7 +271,7 @@ fn compaction_carries_circumstances_and_attachments_without_pinned_memory_or_too
         .push(memory("owner", "Owner is River".into(), true));
     input.transcript.run_ends.push(RunEnded {
         pos: pos(2),
-        end: RunEnd::Failed(enco_sdk::protocol::failure(
+        end: RunEnd::Failed(taco_sdk::protocol::failure(
             "provider.bad_request",
             "request rejected",
             false,
@@ -330,7 +330,7 @@ fn compaction_carries_circumstances_and_attachments_without_pinned_memory_or_too
     let text = text(&compaction.plan);
     assert!(text.contains("2026-10-02 10:03"));
     assert!(text.contains("provider.bad_request: request rejected"));
-    assert!(text.contains("location; Enco cannot read this kind of content"));
+    assert!(text.contains("location; Taco cannot read this kind of content"));
     assert!(text.contains("Earlier messages in this chat, not addressed to you:"));
     assert!(text.contains("55: We were discussing the deadline"));
     assert!(text.contains("> [attachment: photo]"));

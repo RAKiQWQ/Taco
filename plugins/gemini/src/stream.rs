@@ -1,10 +1,10 @@
 //! A streamed `generateContent` reply, folded into the response it is in one piece.
-use enco_sdk::protocol::{
+use serde_json::{Map, Value};
+use taco_sdk::protocol::{
     CompleteError, bad, carries,
     stream::{Event, ended_early, status_failure},
     types::Failure,
 };
-use serde_json::{Map, Value};
 
 type Object = Map<String, Value>;
 

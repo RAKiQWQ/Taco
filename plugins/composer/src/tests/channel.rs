@@ -112,7 +112,7 @@ fn quote_only_forward_keeps_nested_speakers_images_and_frozen_notes() {
     input.transcript.items.push(item);
     let first = reply(&input);
     let note = text(&first);
-    assert!(note.contains("The owner forwards these 2 messages:\n> [2026-10-01 10:00, Thursday] Ada forwards this message:\n>> You: First line\n>> Second line\n>> [image: image/png, 12 bytes, at /images/12.png]\n>> [not shown: location; Enco cannot read this kind of content]\n> Weather News: Cloudy tomorrow"));
+    assert!(note.contains("The owner forwards these 2 messages:\n> [2026-10-01 10:00, Thursday] Ada forwards this message:\n>> You: First line\n>> Second line\n>> [image: image/png, 12 bytes, at /images/12.png]\n>> [not shown: location; Taco cannot read this kind of content]\n> Weather News: Cloudy tomorrow"));
     assert!(matches!(first.items.last(), Some(PlanItem::Log(reference)) if reference.images));
     input.previous = Some(first.clone());
     input
@@ -176,7 +176,7 @@ fn reply_quotes_precede_own_attachments_and_unavailable_quotes_remain_visible() 
     let rendered = text(&reply(&input));
     assert!(rendered.contains("Ada replies to this message:\n> Owner in Rust News: Look at this\n> [file: report.pdf, 100 bytes, at /files/report]\n> [image: image/png, 12 bytes, at /images/12.png]"));
     assert!(rendered.find("/images/12.png").unwrap() < rendered.find("/images/24.png").unwrap());
-    assert!(rendered.contains("[image: image/png, 24 bytes, at /images/24.png]\n[file: voice message, 200 bytes, at /files/voice]\n[not shown: location; Enco cannot read this kind of content]"));
+    assert!(rendered.contains("[image: image/png, 24 bytes, at /images/24.png]\n[file: voice message, 200 bytes, at /files/voice]\n[not shown: location; Taco cannot read this kind of content]"));
     let EventBody::UserMessage(message) =
         &mut input.transcript.items[0].event.as_mut().unwrap().body
     else {

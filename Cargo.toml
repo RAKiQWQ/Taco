@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "apps/enco", "xtask"]
+members = ["crates/*", "apps/taco", "xtask"]
 exclude = ["sdk", "plugins/*", "evals/runner"]
 resolver = "3"
 
@@ -54,11 +54,11 @@ wit-parser = "0.259.0"
 wiremock = "0.6.5"
 tempfile = "3.27.0"
 
-enco-core = { path = "crates/enco-core" }
-enco-kernel = { path = "crates/enco-kernel" }
-enco-host = { path = "crates/enco-host" }
-enco-wasm = { path = "crates/enco-wasm" }
-enco-manual = { path = "crates/enco-manual" }
+taco-core = { path = "crates/taco-core" }
+taco-kernel = { path = "crates/taco-kernel" }
+taco-host = { path = "crates/taco-host" }
+taco-wasm = { path = "crates/taco-wasm" }
+taco-manual = { path = "crates/taco-manual" }
 
 # Our crates orchestrate IO, and the hot paths live in dependencies, which Cargo never
 # builds incrementally. Plugins keep clean builds because their bytes are content-addressed.

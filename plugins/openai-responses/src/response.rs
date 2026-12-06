@@ -1,11 +1,11 @@
 //! The canonical completion for a Responses response: text and function calls, with the whole
 //! `output` kept in an extension whenever its items hold more than they can say.
-use enco_sdk::protocol::{
+use serde_json::{Value, json};
+use std::collections::HashSet;
+use taco_sdk::protocol::{
     Completion, StopReason, Usage, bad, carries, extras,
     types::{Extension, Failure, Message, Part, Role, ToolCall},
 };
-use serde_json::{Value, json};
-use std::collections::HashSet;
 
 /// The completion a successful Responses response states.
 ///

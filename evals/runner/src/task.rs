@@ -386,7 +386,7 @@ pub(crate) async fn select(repository: &Path, selected: &[String]) -> Result<Vec
     if names.is_empty() {
         let mut entries = tokio::fs::read_dir(&root)
             .await
-            .context("run eval-runner from the Enco repository root")?;
+            .context("run eval-runner from the Taco repository root")?;
         while let Some(entry) = entries.next_entry().await? {
             if entry.file_type().await?.is_dir() {
                 names.push(

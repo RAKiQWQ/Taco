@@ -90,9 +90,9 @@ name = "discord"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "enco-sdk",
  "serde",
  "serde_json",
+ "taco-sdk",
 ]
 
 [[package]]
@@ -100,18 +100,6 @@ name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
-
-[[package]]
-name = "enco-sdk"
-version = "0.1.0"
-dependencies = [
- "base64",
- "blake3",
- "schemars",
- "serde",
- "serde_json",
- "wit-bindgen",
-]
 
 [[package]]
 name = "equivalent"
@@ -362,6 +350,18 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "taco-sdk"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "blake3",
+ "schemars",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
 ]
 
 [[package]]

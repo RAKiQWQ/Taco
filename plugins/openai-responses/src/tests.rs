@@ -1,11 +1,11 @@
 use super::{Plugin, completion::Guest as _};
-use enco_sdk::protocol::{
+use serde_json::{Value, json};
+use taco_sdk::protocol::{
     CompleteError, Completion, HttpResponse, Request, Settings, StopReason, bad,
     types::{
         Effect, Failure, Image, ImageFormat, Message, Part, Role, ToolCall, ToolResult, ToolSpec,
     },
 };
-use serde_json::{Value, json};
 
 mod samples;
 use samples::{

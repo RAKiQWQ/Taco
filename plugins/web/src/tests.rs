@@ -67,7 +67,7 @@ fn jina_reads_a_page_without_a_blank_warning_or_leaves_it_to_exa() {
             "Source: Jina Reader\nURL: {url}\n\nA 72x48 small image, likely a logo, icon or avatar"
         )
     );
-    let missing = "https://example.com/does-not-exist-enco-probe";
+    let missing = "https://example.com/does-not-exist-taco-probe";
     let Reading::Unavailable(reason) =
         fetch::jina(missing, samples::JINA_NOT_FOUND.as_bytes()).unwrap()
     else {
@@ -78,7 +78,7 @@ fn jina_reads_a_page_without_a_blank_warning_or_leaves_it_to_exa() {
 
 #[test]
 fn exa_says_why_it_could_not_retrieve_a_page() {
-    let url = "https://example.com/does-not-exist-enco-probe";
+    let url = "https://example.com/does-not-exist-taco-probe";
     let failure = fetch::exa(
         url,
         "page returned HTTP 404",

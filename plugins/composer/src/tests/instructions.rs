@@ -26,9 +26,9 @@ fn owner_and_profile_instructions_have_independent_budgets_and_keep_their_order(
 #[test]
 fn sessions_without_the_owners_context_are_not_told_where_the_owner_instructions_are() {
     let mut input = input();
-    assert!(text(&reply(&input)).contains("/home/enco/AGENTS.md"));
+    assert!(text(&reply(&input)).contains("/home/taco/AGENTS.md"));
     input.owner_context = false;
     let text = text(&reply(&input));
     assert!(!text.contains("AGENTS.md"));
-    assert!(text.contains("/home/enco/profiles/default.md"));
+    assert!(text.contains("/home/taco/profiles/default.md"));
 }

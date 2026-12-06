@@ -7,7 +7,7 @@
 use crate::compose::{Renderer, Rendering, definitions, reply};
 use crate::composer::*;
 use crate::{compaction::Compaction, cut, history, key, limits::*, tokens};
-use enco_sdk::types::{Failure, Overflow, Role};
+use taco_sdk::types::{Failure, Overflow, Role};
 
 /// The composition after the reply target's combination turned `overflowed` away.
 ///
@@ -105,7 +105,7 @@ fn omit(
         });
         return Ok(reply(input, items, omitted));
     }
-    Err(enco_sdk::protocol::failure(
+    Err(taco_sdk::protocol::failure(
         "context.overflow",
         format!(
             "the service turned the request away as too large ({}), and the current task alone, from the message that started it, exceeds the {goal} estimated input tokens a new request may take",
@@ -173,7 +173,7 @@ fn note(input: &ComposeInput, overflow: &Overflow) -> String {
         ));
     }
     text.push_str(&format!(
-        " The full conversation is still on record; `enco log --session {}` shows it.",
+        " The full conversation is still on record; `taco log --session {}` shows it.",
         input.session.name
     ));
     text

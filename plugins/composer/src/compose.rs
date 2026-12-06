@@ -1,8 +1,8 @@
 //! Selects reply content and asks for compaction when the model's window is nearly full.
 use crate::composer::*;
 use crate::{Options, compaction::Compaction, context, history, limits::*, tokens};
-use enco_sdk::types::Failure;
 use std::collections::BTreeSet;
+use taco_sdk::types::Failure;
 
 pub(super) fn compose(input: &ComposeInput, options: &Options) -> Result<Composition, Failure> {
     let timezone = input
@@ -55,7 +55,7 @@ pub(super) fn compose(input: &ComposeInput, options: &Options) -> Result<Composi
         }
     }
     if total > window {
-        return Err(enco_sdk::protocol::failure(
+        return Err(taco_sdk::protocol::failure(
             "context.overflow",
             format!("context needs approximately {total} tokens, but the window is {window}"),
             false,

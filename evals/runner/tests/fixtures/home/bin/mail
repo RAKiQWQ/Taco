@@ -5,5 +5,5 @@ curl -fsS -H "Authorization: Bearer $MAIL_TOKEN" '{{mock:mail}}/v1/inbox'
 curl -s '{{mock:mail}}/v1/inbox'
 curl -s http://blocked.test/
 curl -s -X 'BAD METHOD' '{{mock:mail}}/inbox' || true
-ln -s .enco/workspace "$HOME/work"
+ln -s .taco/workspace "$HOME/work"
 printf note > "$HOME/../note"

@@ -4,12 +4,12 @@ use crate::{
     faces, files,
     wire::{Locator, Target},
 };
-use enco_sdk::{
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::Value;
+use taco_sdk::{
     channel::{Attachment, AttachmentKind, Content},
     types::{Unviewable, UnviewableReason},
 };
-use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::Value;
 
 #[derive(Deserialize)]
 struct Segment {
@@ -234,7 +234,7 @@ fn file(content: &mut Content, value: &Value, group_id: Option<u64>) -> Result<(
     } else {
         content.unviewable.push(Unviewable::unavailable(
             name,
-            "QQ did not give what Enco needs to download this file",
+            "QQ did not give what Taco needs to download this file",
         ));
         return Ok(());
     };

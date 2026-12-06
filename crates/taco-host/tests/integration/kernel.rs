@@ -1,0 +1,467 @@
+use crate::support;
+
+use std::sync::Arc;
+use support::*;
+use taco_core::*;
+use taco_kernel::{Kernel, Store};
+
+#[tokio::test]
+async fn recorded_requests_match_provider_input_and_tool_history_survives_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = call("fs_write", r#"{"path":"note.txt","content":"hello"}"#);
+    let provider = ScriptedProvider::new(vec![calls(vec![write.clone()]), reply("done")]);
+    let (kernel, _) = kernel(dir.path(), provider.clone()).await;
+    let session = kernel.open_session("main").await.unwrap();
+    let mut rx = kernel.subscribe(session.id).await.unwrap();
+    kernel
+        .submit(
+            session.id,
+            EventId::new(),
+            "write a note".into(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    let entries = finish(&mut rx).await;
+    let requests = provider.requests.lock().unwrap().clone();
+    let starts: Vec<_> = entries
+        .iter()
+        .filter_map(|e| match e.body {
+            EntryBody::AttemptStarted { attempt, plan, .. } => Some((attempt, plan)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts.len(), requests.len());
+    for ((attempt, _), request) in starts.iter().zip(&requests) {
+        assert_eq!(
+            serde_json::to_value(
+                kernel
+                    .inspect(session.id, Some(*attempt))
+                    .await
+                    .unwrap()
+                    .request
+            )
+            .unwrap(),
+            serde_json::to_value(request).unwrap()
+        );
+    }
+    // The next process must continue from the Log even if the last plan was removed.
+    let (_, hash) = starts.last().unwrap();
+    let connection = rusqlite::Connection::open(dir.path().join("taco.db")).unwrap();
+    connection
+        .pragma_update(None, "foreign_keys", false)
+        .unwrap();
+    connection
+        .execute("DELETE FROM context_plans WHERE hash=?", [hash.to_string()])
+        .unwrap();
+    kernel.shutdown().await.unwrap();
+    drop(kernel);
+
+    let provider = ScriptedProvider::new(vec![reply("continued")]);
+    let (kernel, _) = support::kernel(dir.path(), provider.clone()).await;
+    assert_eq!(kernel.log(session.id, None).await.unwrap(), entries);
+    let mut rx = kernel.subscribe(session.id).await.unwrap();
+    kernel
+        .submit(session.id, EventId::new(), "continue".into(), Vec::new())
+        .await
+        .unwrap();
+    finish(&mut rx).await;
+    let restored = provider.requests.lock().unwrap()[0].messages.clone();
+    let tool_result = requests[1]
+        .messages
+        .iter()
+        .find(|m| m.role == Role::Tool)
+        .unwrap();
+    assert!(restored.contains(tool_result));
+
+    let inspection = kernel.inspect(session.id, None).await.unwrap();
+    assert!(
+        inspection
+            .plan
+            .omitted
+            .iter()
+            .any(|o| o.source == format!("previous-plan:{hash}"))
+    );
+    kernel.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn file_pages_preserve_complete_lines_and_oversized_lines_use_the_shared_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = ScriptedProvider::new(vec![]);
+    let (kernel, store) = kernel(dir.path(), provider.clone()).await;
+    let expected: Vec<_> = (0..80)
+        .map(|i| format!("{i}: {}", "中文".repeat(100)))
+        .collect();
+    std::fs::write(dir.path().join("workspace/pages.txt"), expected.join("\n")).unwrap();
+    let session = kernel.open_session("main").await.unwrap();
+    let mut rx = kernel.subscribe(session.id).await.unwrap();
+    let mut offset = 1;
+    let mut read_lines = vec![];
+    loop {
+        provider.script([
+            calls(vec![call(
+                "fs_read",
+                &serde_json::json!({"path": "pages.txt", "offset": offset}).to_string(),
+            )]),
+            reply("page read"),
+        ]);
+        kernel
+            .submit(session.id, EventId::new(), "next page".into(), Vec::new())
+            .await
+            .unwrap();
+        let entries = finish(&mut rx).await;
+        let (content, full) = entries
+            .iter()
+            .find_map(|entry| match &entry.body {
+                EntryBody::ToolCallSettled {
+                    outcome: Settlement::Ok,
+                    content,
+                    full,
+                    ..
+                } => Some((content, full)),
+                _ => None,
+            })
+            .unwrap();
+        assert!(full.is_none());
+        assert!(content.len() <= 16 * 1024);
+        let (header, body) = content.split_once('\n').unwrap();
+        read_lines.extend(body.lines().map(str::to_owned));
+        let Some((_, next)) = header.split_once("continue at offset ") else {
+            break;
+        };
+        let next: usize = next.trim_end_matches(']').parse().unwrap();
+        assert!(next > offset);
+        assert_eq!(next, read_lines.len() + 1);
+        offset = next;
+    }
+    assert!(offset > 1, "the file must require multiple pages");
+    assert_eq!(read_lines, expected);
+
+    let long_line = "界".repeat(10_000);
+    std::fs::write(
+        dir.path().join("workspace/long.txt"),
+        format!("{long_line}\ntail"),
+    )
+    .unwrap();
+    provider.script([
+        calls(vec![call("fs_read", r#"{"path":"long.txt"}"#)]),
+        reply("long line read"),
+    ]);
+    kernel
+        .submit(
+            session.id,
+            EventId::new(),
+            "read the long line".into(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    let entries = finish(&mut rx).await;
+    let (content, hash) = entries
+        .iter()
+        .find_map(|entry| match &entry.body {
+            EntryBody::ToolCallSettled {
+                outcome: Settlement::Ok,
+                content,
+                full: Some(hash),
+                ..
+            } => Some((content, hash)),
+            _ => None,
+        })
+        .unwrap();
+    let header = "[lines 1-1 of 2; continue at offset 2]\n";
+    assert!(content.starts_with(header));
+    assert!(content.len() <= 16 * 1024);
+    assert_eq!(
+        store.get_blob(hash).await.unwrap(),
+        format!("{header}{long_line}").as_bytes()
+    );
+    kernel.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn unavailable_calls_and_invalid_arguments_are_settled_without_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        calls(vec![
+            call("missing", "{}"),
+            call("fs_write", "[]"),
+            call(
+                "shell_exec",
+                r#"{"command":"touch wrong-directory","workdir":"/tmp"}"#,
+            ),
+        ]),
+        reply("understood"),
+    ]);
+    let (kernel, _) = kernel(dir.path(), provider).await;
+    let session = kernel.open_session("main").await.unwrap();
+    let mut rx = kernel.subscribe(session.id).await.unwrap();
+    kernel
+        .submit(
+            session.id,
+            EventId::new(),
+            "test failures".into(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    let entries = finish(&mut rx).await;
+    assert!(
+        !entries
+            .iter()
+            .any(|e| matches!(e.body, EntryBody::ToolCallStarted { .. }))
+    );
+    assert!(!dir.path().join("workspace/wrong-directory").exists());
+    let codes: Vec<_> = entries
+        .iter()
+        .filter_map(|e| match &e.body {
+            EntryBody::ToolCallSettled {
+                outcome: Settlement::Failed { failure },
+                ..
+            } => Some(failure.code.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        codes,
+        vec![
+            code::TOOL_UNAVAILABLE,
+            code::TOOL_INVALID_ARGUMENTS,
+            code::TOOL_INVALID_ARGUMENTS
+        ]
+    );
+    assert!(matches!(
+        entries.last().unwrap().body,
+        EntryBody::RunEnded {
+            end: RunEnd::Completed,
+            ..
+        }
+    ));
+    kernel.shutdown().await.unwrap();
+}
+
+// The retry backoff elapses on the paused clock instead of in real time.
+#[tokio::test(start_paused = true)]
+async fn retries_reuse_the_frozen_plan_and_nonretryable_failures_end_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        Err(Failure {
+            code: code::PROVIDER_NETWORK.into(),
+            message: "offline".into(),
+            retryable: true,
+        }),
+        reply("ok"),
+        Err(Failure {
+            code: code::PROVIDER_AUTH.into(),
+            message: "bad credentials".into(),
+            retryable: false,
+        }),
+    ]);
+    let (kernel, _) = kernel(dir.path(), provider.clone()).await;
+    let session = kernel.open_session("main").await.unwrap();
+    let mut rx = kernel.subscribe(session.id).await.unwrap();
+    kernel
+        .submit(session.id, EventId::new(), "hello".into(), Vec::new())
+        .await
+        .unwrap();
+    let entries = finish(&mut rx).await;
+    let plans: Vec<_> = entries
+        .iter()
+        .filter_map(|e| match e.body {
+            EntryBody::AttemptStarted { plan, .. } => Some(plan),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(plans.len(), 2);
+    assert_eq!(plans[0], plans[1]);
+    {
+        let requests = provider.requests.lock().unwrap();
+        assert_eq!(requests[0], requests[1]);
+    }
+    kernel
+        .submit(session.id, EventId::new(), "again".into(), Vec::new())
+        .await
+        .unwrap();
+    let entries = finish(&mut rx).await;
+    assert!(matches!(
+        &entries.last().unwrap().body,
+        EntryBody::RunEnded {
+            end: RunEnd::Failed { failure },
+            ..
+        } if failure.code == code::PROVIDER_AUTH
+    ));
+    kernel.shutdown().await.unwrap();
+}
+
+struct UndisclosedCapability;
+
+#[async_trait::async_trait]
+impl taco_kernel::Composer for UndisclosedCapability {
+    async fn compose(
+        &self,
+        _: &taco_kernel::ComposerOptions,
+        input: &taco_kernel::ComposeInput,
+    ) -> Result<taco_kernel::Composition, Failure> {
+        let mut plan = reply_plan(input);
+        plan.tools.push(CapabilityId {
+            node: NodeId::new(),
+            name: "absent".into(),
+        });
+        Ok(taco_kernel::Composition::Plan(plan))
+    }
+}
+
+#[tokio::test]
+async fn capabilities_outside_the_round_are_rejected_before_any_provider_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = ScriptedProvider::new(vec![]);
+    let (kernel, _) = kernel_configured_composer(
+        dir.path(),
+        provider.clone(),
+        configuration(),
+        vec![],
+        Arc::new(UndisclosedCapability),
+        |_| {},
+    )
+    .await;
+    let session = kernel.open_session("main").await.unwrap();
+    let mut rx = kernel.subscribe(session.id).await.unwrap();
+    kernel
+        .submit(session.id, EventId::new(), "hello".into(), Vec::new())
+        .await
+        .unwrap();
+    let log = finish(&mut rx).await;
+    assert!(provider.requests.lock().unwrap().is_empty());
+    assert!(matches!(
+        &log.last().unwrap().body,
+        EntryBody::RunEnded { end: RunEnd::Failed { failure }, .. } if failure.code == code::PLUGIN_CONTRACT
+    ));
+    kernel.shutdown().await.unwrap();
+}
+
+/// Replies within `reply` output tokens, and summarizes the history within `compaction` once a
+/// Round has ended.
+struct Limited {
+    reply: u32,
+    compaction: u32,
+}
+
+#[async_trait::async_trait]
+impl taco_kernel::Composer for Limited {
+    async fn compose(
+        &self,
+        _: &taco_kernel::ComposerOptions,
+        input: &taco_kernel::ComposeInput,
+    ) -> Result<taco_kernel::Composition, Failure> {
+        if let (Some(_), Some(upto)) = (&input.compaction, input.transcript.round_ends.last()) {
+            let mut plan = reply_plan(input);
+            plan.tools.clear();
+            plan.max_output_tokens = self.compaction;
+            return Ok(taco_kernel::Composition::Compact { upto: *upto, plan });
+        }
+        let mut plan = reply_plan(input);
+        plan.max_output_tokens = self.reply;
+        Ok(taco_kernel::Composition::Plan(plan))
+    }
+}
+
+/// The Log of each message's Run, in order, under `composer` with the compaction endpoint's
+/// output limited to 256 tokens.
+#[expect(clippy::unwrap_used, reason = "fixtures fail the test with context")]
+async fn limited(
+    composer: Limited,
+    messages: &[&str],
+    provider: Arc<ScriptedProvider>,
+) -> Vec<Vec<Entry>> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut document = configuration();
+    document["endpoint"]["compaction"]["max_output_tokens"] = 256.into();
+    let (kernel, _) = kernel_configured_composer(
+        dir.path(),
+        provider,
+        document,
+        vec![],
+        Arc::new(composer),
+        |_| {},
+    )
+    .await;
+    let session = kernel.open_session("main").await.unwrap();
+    let mut rx = kernel.subscribe(session.id).await.unwrap();
+    let mut logs = vec![];
+    for message in messages {
+        kernel
+            .submit(session.id, EventId::new(), (*message).into(), Vec::new())
+            .await
+            .unwrap();
+        logs.push(finish(&mut rx).await);
+    }
+    kernel.shutdown().await.unwrap();
+    logs
+}
+
+#[expect(clippy::unwrap_used, reason = "fixtures fail the test with context")]
+fn failed_by_contract(log: &[Entry]) -> bool {
+    matches!(
+        &log.last().unwrap().body,
+        EntryBody::RunEnded { end: RunEnd::Failed { failure }, .. } if failure.code == code::PLUGIN_CONTRACT
+    )
+}
+
+#[tokio::test]
+async fn output_limits_stay_within_the_budget_of_the_target_they_are_for() {
+    for reply in [0, 8193] {
+        let provider = ScriptedProvider::new(vec![]);
+        let logs = limited(
+            Limited {
+                reply,
+                compaction: 256,
+            },
+            &["hello"],
+            provider.clone(),
+        )
+        .await;
+        assert!(failed_by_contract(&logs[0]), "a reply limited to {reply}");
+        assert!(provider.requests.lock().unwrap().is_empty());
+    }
+    // 8192 fits the reply endpoint's budget, but not the compaction endpoint's 256.
+    let provider = ScriptedProvider::new(vec![reply("done")]);
+    let limits = Limited {
+        reply: 8192,
+        compaction: 8192,
+    };
+    let logs = limited(limits, &["hello", "again"], provider.clone()).await;
+    assert!(!failed_by_contract(&logs[0]));
+    assert!(failed_by_contract(&logs[1]));
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn startup_requires_host_tool_declarations_to_match_handlers() {
+    for missing in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let store = Arc::new(open_store(root.path()).await);
+        let runtime = Arc::new(ScriptedRuntime::default());
+        let provider = ScriptedProvider::new(vec![]);
+        runtime.insert(FACTORY_BYTES, fixture(provider.clone(), provider));
+        let mut declared = registry_deps(store.clone(), runtime, FACTORY_BYTES);
+        if missing {
+            declared.host_tool_names.retain(|name| name != "fs_read");
+        } else {
+            declared.host_tool_names.push("absent_handler".into());
+        }
+        let registry = open_registry(declared, configuration_request(configuration()))
+            .await
+            .unwrap();
+        let error = Kernel::start(kernel_deps(root.path(), store, registry, None, None).await)
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(&error, taco_kernel::KernelError::Config(_)));
+        assert!(
+            error
+                .to_string()
+                .contains(if missing { "fs_read" } else { "absent_handler" })
+        );
+    }
+}

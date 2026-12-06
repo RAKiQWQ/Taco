@@ -1,7 +1,7 @@
 use crate::{
     config::{Judge, ModelRecord},
-    enco::Binary,
     grade::{Grade, Kind},
+    taco::Binary,
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -33,7 +33,7 @@ pub(crate) struct Report {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct VariantRecord {
-    pub(crate) enco: Binary,
+    pub(crate) taco: Binary,
     pub(crate) source: Vec<SourceRecord>,
     pub(crate) plugin: toml::Table,
 }

@@ -3,8 +3,8 @@ use super::{
     channel::{Arrival, Closure, FetchStep, FileData, Guest, HttpResponse, Identity, Outgoing},
     fixtures,
 };
-use enco_sdk::channel::{Action, ActivityView};
 use serde_json::{Value, json};
+use taco_sdk::channel::{Action, ActivityView};
 
 fn response(body: &str) -> HttpResponse {
     HttpResponse {
@@ -253,7 +253,7 @@ fn malformed_segments_are_local_while_identity_and_format_fail_the_read() -> Res
         let reading = received(frame(segments, true))?;
         assert!(
             matches!(&reading.messages[0].action, Action::Message(content)
-            if matches!(&content.unviewable[0].reason, enco_sdk::types::UnviewableReason::Unavailable(reason) if reason.contains(context)))
+            if matches!(&content.unviewable[0].reason, taco_sdk::types::UnviewableReason::Unavailable(reason) if reason.contains(context)))
         );
     }
     let mut malformed = frame(json!([]), false);
@@ -399,7 +399,7 @@ fn uploaded_files_and_typing_settle_without_a_message_id() -> Result<(), String>
             "private:10002".into(),
             true,
             None,
-            enco_sdk::channel::ActivityUpdate::View(activity)
+            taco_sdk::channel::ActivityUpdate::View(activity)
         )
         .is_none()
     );

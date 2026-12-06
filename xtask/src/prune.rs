@@ -1,6 +1,6 @@
 //! `cargo xtask prune` deletes compiled outputs no gate build uses, so the target directories
 //! shrink and the next gate stays warm. Cargo names the gate's units as prune replays its builds,
-//! doctests included; outputs only other builds use, like `cargo run -p enco`'s, are rebuilt on
+//! doctests included; outputs only other builds use, like `cargo run -p taco`'s, are rebuilt on
 //! demand. Run it while nothing else builds.
 
 use anyhow::{Context, Result, bail};
@@ -369,17 +369,17 @@ mod tests {
     fn unit_hashes_come_only_from_cargo_unit_names() {
         let hash = "065fc3cbb75ad8ea";
         for name in [
-            format!("libenco_host-{hash}.rlib"),
-            format!("enco_host-{hash}.d"),
+            format!("libtaco_host-{hash}.rlib"),
+            format!("taco_host-{hash}.d"),
             format!("integration-{hash}"),
             format!("wit-bindgen-rust-{hash}.01nw01cu.0kyvu9b.rcgu.o"),
         ] {
             assert_eq!(super::unit_hash(&name), Some(hash), "{name}");
         }
         for name in [
-            "enco",
+            "taco",
             ".cargo-lock",
-            "enco_host-06bjmxettrzon",
+            "taco_host-06bjmxettrzon",
             "serde-065FC3CBB75AD8EA.rlib",
             "serde-065fc3cbb75ad8e.rlib",
         ] {

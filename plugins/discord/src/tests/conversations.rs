@@ -1,6 +1,6 @@
 use super::super::channel::FetchStep;
 use super::*;
-use enco_sdk::channel::{ActivityEpilogue, RunEnd};
+use taco_sdk::channel::{ActivityEpilogue, RunEnd};
 
 #[test]
 fn channel_names_use_authenticated_reads_and_permanent_errors_stay_local() -> Result<(), String> {

@@ -1,0 +1,423 @@
+//! Executes pure channel mappers, recording response calls before invocation and owning HTTP secrets.
+use crate::{
+    bindings::{ChannelPluginPre, channels as wire, taco::plugin::host},
+    call_world::CallWorld,
+    channel_convert as convert,
+    credentials::{self, CallCredential},
+    host_imports::{self, HostState},
+    mapping,
+    origins::Destinations,
+    plugin::WasmPlugin,
+};
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use taco_core::{CodeRef, Failure, FileData, MappingOrigin, Outgoing, code};
+use taco_kernel::{
+    Channel, ChannelActivity, ChannelActivityUpdate, ChannelAdapter, ChannelCallError,
+    ChannelCommand, ChannelFault, ChannelIdentity, ChannelPacingGap, ChannelQuotedMessage,
+    ChannelReading, ChannelSent, ChannelSettings, Fetched, Store, StoreError,
+};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+use wasmtime::Store as WasmStore;
+
+mod fetch;
+mod receiver;
+mod socket;
+
+#[derive(Clone)]
+pub(super) struct WasmChannel {
+    pre: ChannelPluginPre<HostState>,
+    plugin: Arc<WasmPlugin>,
+    pacing: Option<ChannelPacingGap>,
+}
+
+impl WasmChannel {
+    pub(super) fn new(
+        plugin: Arc<WasmPlugin>,
+        pre: ChannelPluginPre<HostState>,
+        pacing: Option<ChannelPacingGap>,
+    ) -> Self {
+        Self {
+            pre,
+            plugin,
+            pacing,
+        }
+    }
+
+    /// Call one export on a fresh instance, without network, clocks or randomness that vary.
+    async fn call<T>(
+        &self,
+        call: impl AsyncFnOnce(&wire::Guest, &mut WasmStore<HostState>) -> wasmtime::Result<T>,
+    ) -> Result<T, Failure> {
+        self.plugin
+            .invoke(CallWorld::Mapper, Default::default(), async |mut store| {
+                let instance = self.pre.instantiate_async(&mut store).await?;
+                Ok(Ok(call(instance.taco_plugin_channel(), &mut store).await?))
+            })
+            .await
+    }
+}
+
+struct Transport {
+    mapper: WasmChannel,
+    destinations: Destinations,
+    credentials: Vec<CallCredential>,
+    code: CodeRef,
+    store: Arc<dyn Store>,
+}
+
+struct Connection {
+    transport: Arc<Transport>,
+    identity: ChannelIdentity,
+}
+
+#[async_trait]
+impl Channel for WasmChannel {
+    async fn open(
+        &self,
+        settings: &ChannelSettings,
+        code: CodeRef,
+        store: Arc<dyn Store>,
+    ) -> Result<Arc<dyn ChannelAdapter>, ChannelCallError> {
+        let credentials = credentials::resolve_channel(
+            &self.plugin.credentials,
+            &settings.base_url,
+            &settings.secrets,
+        )
+        .map_err(|failure| convert::failure(failure, false, None))?;
+        let request = self
+            .call(async |guest, store| guest.call_identify(store).await)
+            .await
+            .map_err(|failure| convert::failure(failure, false, None))?;
+        let transport = Transport {
+            mapper: self.clone(),
+            destinations: Destinations::new(&settings.base_url, &self.plugin.channel_origins),
+            credentials,
+            code,
+            store,
+        };
+        let response = transport.http(request).await?;
+        let origin = transport
+            .record(
+                "identified",
+                json!({"response": transport.response_record(&response).await?}),
+            )
+            .await?;
+        let identity = self
+            .call(async |guest, store| guest.call_identified(store, &response).await)
+            .await
+            .map_err(|failure| convert::failure(failure, false, Some(origin)))?
+            .map_err(|fault| convert::fault(fault, Some(origin)))?;
+        let identity = convert::identified(identity)
+            .map_err(|failure| convert::failure(failure, false, Some(origin)))?;
+        Ok(Arc::new(Connection {
+            transport: Arc::new(transport),
+            identity,
+        }))
+    }
+}
+
+impl Transport {
+    async fn record(&self, export: &str, arguments: Value) -> Result<MappingOrigin, StoreError> {
+        mapping::record(
+            self.store.as_ref(),
+            self.code,
+            format!("channel.{export}"),
+            arguments,
+        )
+        .await
+    }
+
+    async fn response_record(&self, response: &wire::HttpResponse) -> Result<Value, StoreError> {
+        mapping::response(self.store.as_ref(), response).await
+    }
+
+    async fn http(&self, request: wire::HttpRequest) -> Result<wire::HttpResponse, ChannelFault> {
+        let request = request_for(&self.destinations, request)
+            .map_err(|failure| convert::failure(failure, false, None))?;
+        self.exchange(request, &self.credentials)
+            .await
+            .map_err(fault)
+    }
+
+    /// Send a request whose destination is already allowed, with these credentials.
+    async fn exchange(
+        &self,
+        request: wire::HttpRequest,
+        credentials: &[CallCredential],
+    ) -> Result<wire::HttpResponse, host::HttpFailure> {
+        host_imports::http(&self.mapper.plugin.http, credentials, request).await
+    }
+
+    async fn answered(
+        &self,
+        response: wire::HttpResponse,
+    ) -> Result<ChannelSent, ChannelCallError> {
+        let origin = self
+            .record(
+                "answered",
+                json!({"response": self.response_record(&response).await?}),
+            )
+            .await?;
+        let message = self
+            .mapper
+            .call(async |guest, store| guest.call_answered(store, &response).await)
+            .await
+            .map_err(|failure| convert::failure(failure, true, Some(origin)))?
+            .map_err(|fault| convert::fault(fault, Some(origin)))?;
+        Ok(ChannelSent { message, origin })
+    }
+}
+
+#[async_trait]
+impl ChannelAdapter for Connection {
+    fn identity(&self) -> ChannelIdentity {
+        self.identity.clone()
+    }
+
+    fn pacing(&self) -> Option<ChannelPacingGap> {
+        self.transport.mapper.pacing
+    }
+
+    async fn receive(
+        &self,
+        protocol: Option<Value>,
+        readings: mpsc::UnboundedSender<ChannelReading>,
+        stop: CancellationToken,
+    ) -> Result<(), ChannelCallError> {
+        receiver::receive(self, protocol, readings, stop).await
+    }
+
+    async fn fetch_file(&self, locator: &str) -> Result<Fetched<Vec<u8>>, ChannelCallError> {
+        self.file(locator).await
+    }
+
+    async fn fetch_quote(
+        &self,
+        locator: &str,
+    ) -> Result<Fetched<Vec<ChannelQuotedMessage>>, ChannelCallError> {
+        self.quote(locator).await
+    }
+
+    async fn fetch_conversation_name(
+        &self,
+        locator: &str,
+    ) -> Result<Fetched<String>, ChannelCallError> {
+        self.conversation_name(locator).await
+    }
+
+    async fn split(
+        &self,
+        message: Outgoing<FileData>,
+    ) -> Result<Vec<Outgoing<FileData>>, ChannelCallError> {
+        let input = convert::outgoing(&message);
+        let parts = self
+            .transport
+            .mapper
+            .call(async |guest, store| guest.call_split(store, &input).await)
+            .await
+            .map_err(|failure| convert::failure(failure, false, None))?;
+        convert::parts(parts).map_err(|failure| convert::failure(failure, false, None).into())
+    }
+
+    async fn send(
+        &self,
+        target: &str,
+        message: &Outgoing<FileData>,
+    ) -> Result<ChannelSent, ChannelCallError> {
+        let message = convert::outgoing(message);
+        let request = self
+            .transport
+            .mapper
+            .call(async |guest, store| guest.call_send(store, target, &message).await)
+            .await
+            .map_err(|failure| convert::failure(failure, false, None))?
+            .map_err(|fault| convert::fault(fault, None))?;
+        self.transport
+            .answered(self.transport.http(request).await?)
+            .await
+    }
+
+    async fn commands(&self, commands: &[ChannelCommand]) -> Result<(), ChannelCallError> {
+        let commands = commands.iter().map(convert::command).collect::<Vec<_>>();
+        let identity = convert::identity(&self.identity);
+        let requests = self
+            .transport
+            .mapper
+            .call(async |guest, store| guest.call_commands(store, &identity, &commands).await)
+            .await
+            .map_err(|failure| convert::failure(failure, false, None))?;
+        for request in requests {
+            self.transport
+                .answered(self.transport.http(request).await?)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn respond(&self, handle: &str, text: Option<&str>) -> Result<(), ChannelCallError> {
+        let request = self
+            .transport
+            .mapper
+            .call(async |guest, store| guest.call_respond(store, handle, text).await)
+            .await
+            .map_err(|failure| convert::failure(failure, false, None))?
+            .map_err(|fault| convert::fault(fault, None))?;
+        if let Some(request) = request {
+            self.transport.notice(request).await?;
+        }
+        Ok(())
+    }
+
+    async fn activity(
+        &self,
+        target: &str,
+        replies_here: bool,
+        shown: Option<&str>,
+        update: &ChannelActivityUpdate,
+    ) -> Result<Option<ChannelSent>, ChannelCallError> {
+        let update = convert::activity_update(update);
+        let request = self
+            .transport
+            .mapper
+            .call(async |guest, store| {
+                guest
+                    .call_activity(store, target, replies_here, shown, &update)
+                    .await
+            })
+            .await
+            .map_err(|failure| convert::failure(failure, false, None))?;
+        let Some(request) = request else {
+            return Ok(None);
+        };
+        let response = self.transport.http(request).await?;
+        self.transport.answered(response).await.map(Some)
+    }
+
+    async fn presence(&self, target: &str, view: &ChannelActivity) -> Result<(), ChannelCallError> {
+        let view = convert::activity(view);
+        let request = self
+            .transport
+            .mapper
+            .call(async |guest, store| guest.call_presence(store, target, &view).await)
+            .await
+            .map_err(|failure| convert::failure(failure, false, None))?;
+        if let Some(request) = request {
+            self.transport
+                .answered(self.transport.http(request).await?)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn open_conversation(
+        &self,
+        beside: &str,
+        session: &[String],
+    ) -> Result<Option<String>, ChannelCallError> {
+        let request = self
+            .transport
+            .mapper
+            .call(async |guest, store| guest.call_open_conversation(store, beside, session).await)
+            .await
+            .map_err(|failure| convert::failure(failure, false, None))?;
+        let Some(request) = request else {
+            return Ok(None);
+        };
+        let response = self.transport.http(request).await?;
+        let origin = self
+            .transport
+            .record(
+                "opened",
+                json!({
+                    "beside": beside,
+                    "response": self.transport.response_record(&response).await?,
+                }),
+            )
+            .await?;
+        let conversation = self
+            .transport
+            .mapper
+            .call(async |guest, store| guest.call_opened(store, beside, &response).await)
+            .await
+            .map_err(|failure| convert::failure(failure, true, Some(origin)))?
+            .map_err(|fault| convert::fault(fault, Some(origin)))?;
+        if conversation.is_empty() {
+            return Err(convert::failure(
+                crate::convert::bad("opened conversation ID is empty"),
+                true,
+                Some(origin),
+            )
+            .into());
+        }
+        Ok(Some(conversation))
+    }
+
+    async fn close_conversation(&self, target: &str) -> Result<(), ChannelCallError> {
+        let request = self
+            .transport
+            .mapper
+            .call(async |guest, store| guest.call_close_conversation(store, target).await)
+            .await
+            .map_err(|failure| convert::failure(failure, false, None))?;
+        if let Some(request) = request {
+            self.transport
+                .answered(self.transport.http(request).await?)
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+impl Transport {
+    async fn notice(&self, request: wire::HttpRequest) -> Result<(), ChannelFault> {
+        let wire::HttpResponse { status, .. } = self.http(request).await?;
+        if (200..300).contains(&status) {
+            return Ok(());
+        }
+        Err(ChannelFault {
+            failure: Failure {
+                code: format!("channel.http.{status}"),
+                message: format!("channel notice returned HTTP {status}"),
+                retryable: false,
+            },
+            unknown: false,
+            fatal: false,
+            retry_after: None,
+            origin: None,
+        })
+    }
+}
+
+/// A failed exchange as the connection's fault; a request the host refuses breaks the contract.
+fn fault(failure: host::HttpFailure) -> ChannelFault {
+    let invalid = matches!(failure.kind, host::HttpErrorKind::InvalidRequest);
+    ChannelFault {
+        failure: Failure {
+            code: if invalid {
+                code::PLUGIN_CONTRACT
+            } else {
+                code::CHANNEL_NETWORK
+            }
+            .into(),
+            message: failure.message,
+            retryable: !invalid,
+        },
+        unknown: failure.request_sent,
+        fatal: invalid,
+        retry_after: None,
+        origin: None,
+    }
+}
+
+fn request_for(
+    destinations: &Destinations,
+    request: wire::HttpRequest,
+) -> Result<wire::HttpRequest, Failure> {
+    Ok(wire::HttpRequest {
+        url: destinations.request(&request.url)?.to_string(),
+        ..request
+    })
+}

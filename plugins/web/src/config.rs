@@ -1,6 +1,6 @@
 use crate::{
     bad,
-    bindings::exports::enco::plugin::lifecycle::{
+    bindings::exports::taco::plugin::lifecycle::{
         Credential, HeaderPlacement, Location, Placement,
     },
     types::Failure,

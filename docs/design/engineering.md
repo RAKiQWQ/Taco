@@ -6,7 +6,7 @@
 
 ### crate 按概念划分，按触发条件拆分
 
-依赖方向是 `enco-core` ← `enco-kernel` ← `enco-host` / `enco-wasm` ← `apps/enco`，已经满足 Clean Architecture 的依赖规则：core 是实体，内核端口与 WIT 是端口，内核是用例，宿主、Wasm 运行时与插件是适配器，`apps/enco` 是组合根。所以 crate 的名字就是设计中的概念，命名沿用设计的词汇。只有出现明确的边界、独立的依赖成本或稳定的变化原因时才拆分。已知的第一个拆分点是 `enco-host`，它同时承载 Host 机制与原生能力；插件第一次需要 Host 机制提供的宿主导入时拆开，在那之前保持模块级的分隔。`enco-manual` 因依赖成本而独立：它只依赖 rustdoc 的类型，把 rustdoc JSON 渲染成手册；xtask 用它生成仓库中的 API.md 时不必编译宿主，`enco-host` 用它在 home 中构建插件时生成导航手册。
+依赖方向是 `taco-core` ← `taco-kernel` ← `taco-host` / `taco-wasm` ← `apps/taco`，已经满足 Clean Architecture 的依赖规则：core 是实体，内核端口与 WIT 是端口，内核是用例，宿主、Wasm 运行时与插件是适配器，`apps/taco` 是组合根。所以 crate 的名字就是设计中的概念，命名沿用设计的词汇。只有出现明确的边界、独立的依赖成本或稳定的变化原因时才拆分。已知的第一个拆分点是 `taco-host`，它同时承载 Host 机制与原生能力；插件第一次需要 Host 机制提供的宿主导入时拆开，在那之前保持模块级的分隔。`taco-manual` 因依赖成本而独立：它只依赖 rustdoc 的类型，把 rustdoc JSON 渲染成手册；xtask 用它生成仓库中的 API.md 时不必编译宿主，`taco-host` 用它在 home 中构建插件时生成导航手册。
 
 落点：`cargo xtask boundaries` 检查依赖方向；每个插件、SDK 与评测运行器各是独立的工作区，引用不了宿主的 crate。
 
@@ -64,7 +64,7 @@ rustdoc 的 JSON 是不稳定的输出，格式随编译器版本变化；同一
 
 文档是 Agent 的主要地图，写法要守住；但写得好不好，机械上判断不了，强行判断只会催生换个说法的复述。所以门禁只查在 rustdoc JSON 上能准确判定的规则：库 crate 与 SDK 开启 `missing_docs` 且不豁免，唯一的例外是 SDK 中由 WIT 生成的绑定，它们的文档由契约门禁负责；手册打印的每一段文档，私有条目也一样，第一段不超长，不只复述名字，不留占位符。语义交给评审，API.md 入库，每一行文档的增减都在 diff 中可见。模块不强制写 `//!`，写了就受同样的规则约束，没有摘要的模块在索引里显示为空。
 
-落点：规则在 `crates/enco-manual`，由 `cargo xtask docs --check` 执行。
+落点：规则在 `crates/taco-manual`，由 `cargo xtask docs --check` 执行。
 
 ### 性能从减少搬运开始
 

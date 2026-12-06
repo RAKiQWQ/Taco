@@ -10,11 +10,11 @@ mod overflow;
 mod quotes;
 mod recovery;
 
-use bindings::exports::enco::plugin::{composer, lifecycle};
-use enco_sdk::types::Failure;
+use bindings::exports::taco::plugin::{composer, lifecycle};
 use serde::Deserialize;
+use taco_sdk::types::Failure;
 
-enco_sdk::export!(composer, Plugin);
+taco_sdk::export!(composer, Plugin);
 
 struct Plugin;
 
@@ -33,7 +33,7 @@ fn default_compact_at() -> u32 {
 
 impl lifecycle::Guest for Plugin {
     fn describe(config: String) -> Result<lifecycle::Description, Failure> {
-        enco_sdk::protocol::empty_config(&config)?;
+        taco_sdk::protocol::empty_config(&config)?;
         Ok(lifecycle::Description {
             summary: "Builds model requests from recorded history, instructions and memories"
                 .into(),
@@ -49,20 +49,20 @@ impl lifecycle::Guest for Plugin {
 
 impl composer::Guest for Plugin {
     fn options_schema(_config: String) -> String {
-        enco_sdk::input_schema::<Options>().to_string()
+        taco_sdk::input_schema::<Options>().to_string()
     }
 
     fn compose(
         options: String,
         input: crate::composer::ComposeInput,
     ) -> Result<crate::composer::Composition, Failure> {
-        let options: Options = enco_sdk::parse_options(&options)?;
+        let options: Options = taco_sdk::parse_options(&options)?;
         compose::compose(&input, &options)
     }
 }
 
 fn failed(message: impl Into<String>) -> Failure {
-    enco_sdk::protocol::failure("compose.failed", message, false)
+    taco_sdk::protocol::failure("compose.failed", message, false)
 }
 
 // Budgeting uses a conservative estimate; the Provider reports actual usage.
@@ -79,7 +79,7 @@ fn key(pos: &crate::composer::LogPos) -> (u64, u64) {
     (pos.epoch, pos.seq)
 }
 
-fn inline(role: enco_sdk::types::Role, text: impl Into<String>) -> crate::composer::PlanItem {
+fn inline(role: taco_sdk::types::Role, text: impl Into<String>) -> crate::composer::PlanItem {
     crate::composer::PlanItem::Message(crate::composer::Inline {
         role,
         text: text.into(),
