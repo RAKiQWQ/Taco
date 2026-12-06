@@ -3940,7 +3940,7 @@ Subdirectory under `skills/` holding archived skills hidden from the active prom
 `src/skills.rs`
 
 ```rust
-pub const MAX_DESCRIPTION_CHARS: usize = 80;
+pub const MAX_DESCRIPTION_CHARS: usize = 1024;
 ```
 
 Maximum character count allowed in a skill's one-line frontmatter `description`.

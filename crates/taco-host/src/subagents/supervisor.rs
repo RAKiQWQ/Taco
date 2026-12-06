@@ -350,7 +350,7 @@ fn remote_wait_settled(wait_val: &Value) -> bool {
     {
         return !matches!(
             status,
-            "running" | "queued" | "starting" | "waiting_for_children"
+            "preparing" | "running" | "queued" | "starting" | "waiting_for_children"
         );
     }
     wait_val
@@ -364,7 +364,8 @@ pub(crate) fn extract_settlement(
     read_val: &Value,
 ) -> (TaskStatus, String, Option<String>) {
     let link = read_val
-        .get("link")
+        .pointer("/thread/link")
+        .or_else(|| read_val.get("link"))
         .or_else(|| wait_val.get("link"))
         .and_then(Value::as_str)
         .map(str::to_owned);
@@ -395,9 +396,10 @@ fn extract_assistant_text(read_val: &Value) -> Option<String> {
         .get("items")
         .or_else(|| read_val.get("messages"))
         .and_then(Value::as_array)?;
-    for item in items {
+    for item in items.iter().rev() {
         let role = item
-            .get("role")
+            .get("type")
+            .or_else(|| item.get("role"))
             .or_else(|| item.get("kind"))
             .and_then(Value::as_str)
             .unwrap_or("");
@@ -411,7 +413,7 @@ fn extract_assistant_text(read_val: &Value) -> Option<String> {
             return Some(text.trim().to_owned());
         }
     }
-    items.first().and_then(|item| {
+    items.last().and_then(|item| {
         item.get("text")
             .or_else(|| item.get("content"))
             .and_then(Value::as_str)

@@ -5,6 +5,7 @@
 //! peer returns `HTTP 404`, and decodes both `application/json` and SSE `text/event-stream` frames.
 use super::{
     bridge::{BridgeBroker, BridgeResponse},
+    oauth::{exchange_pairing_credential, is_invalid_mcp_credential},
     settings::{PeerSettings, PeerTransport},
 };
 use serde::Deserialize;
@@ -90,6 +91,7 @@ pub struct T3McpClient {
     http: reqwest::Client,
     broker: Arc<BridgeBroker>,
     sessions: Mutex<HashMap<String, String>>,
+    minted_tokens: Mutex<HashMap<String, String>>,
 }
 
 impl T3McpClient {
@@ -104,6 +106,7 @@ impl T3McpClient {
             http,
             broker,
             sessions: Mutex::new(HashMap::new()),
+            minted_tokens: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -239,41 +242,61 @@ impl T3McpClient {
     ) -> Result<RawHttpReply, McpError> {
         match &peer.transport {
             PeerTransport::Direct { url, token_env } => {
-                let endpoint = format!("{}/mcp", url.url().as_str().trim_end_matches('/'));
-                let mut req = self
-                    .http
-                    .post(&endpoint)
-                    .timeout(timeout)
-                    .header("content-type", "application/json")
-                    .header("accept", "application/json, text/event-stream");
-                if let Some(env_name) = token_env {
-                    let token = std::env::var(env_name)
-                        .ok()
-                        .filter(|v| !v.trim().is_empty())
-                        .ok_or_else(|| McpError::MissingSecret(env_name.clone()))?;
-                    req = req.bearer_auth(token.trim());
+                let root = url.url().as_str().trim_end_matches('/');
+                let endpoint = format!("{root}/mcp");
+                let raw_secret = match token_env {
+                    Some(env_name) => Some(
+                        std::env::var(env_name)
+                            .ok()
+                            .filter(|v| !v.trim().is_empty())
+                            .ok_or_else(|| McpError::MissingSecret(env_name.clone()))?,
+                    ),
+                    None => None,
+                };
+                let cache_key = format!("{root}:{}", raw_secret.as_deref().unwrap_or(""));
+                let active_token = self
+                    .minted_tokens
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(&cache_key)
+                    .cloned()
+                    .or_else(|| raw_secret.as_deref().map(|s| s.trim().to_owned()));
+                let mut reply = self
+                    .send_direct_http(
+                        &peer.name,
+                        &endpoint,
+                        active_token.as_deref(),
+                        &headers,
+                        &body,
+                        timeout,
+                    )
+                    .await?;
+                if let Some(secret) = raw_secret.as_deref()
+                    && is_invalid_mcp_credential(reply.status, &reply.body)
+                    && let Ok(minted) = exchange_pairing_credential(
+                        &self.http,
+                        root,
+                        secret.trim(),
+                        &peer.runtime_mode,
+                    )
+                    .await
+                {
+                    self.minted_tokens
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(cache_key, minted.clone());
+                    reply = self
+                        .send_direct_http(
+                            &peer.name,
+                            &endpoint,
+                            Some(&minted),
+                            &headers,
+                            &body,
+                            timeout,
+                        )
+                        .await?;
                 }
-                for (k, v) in headers {
-                    req = req.header(k, v);
-                }
-                let resp = req.body(body).send().await.map_err(|e| {
-                    McpError::Transport(format!("peer `{}` ({endpoint}): {e}", peer.name))
-                })?;
-                let status = resp.status().as_u16();
-                let mut resp_headers = BTreeMap::new();
-                for (name, val) in resp.headers() {
-                    if let Ok(s) = val.to_str() {
-                        resp_headers.insert(name.as_str().to_ascii_lowercase(), s.to_owned());
-                    }
-                }
-                let bytes = resp.bytes().await.map_err(|e| {
-                    McpError::Transport(format!("read `{}` response: {e}", peer.name))
-                })?;
-                Ok(RawHttpReply {
-                    status,
-                    headers: resp_headers,
-                    body: String::from_utf8_lossy(&bytes).into_owned(),
-                })
+                Ok(reply)
             }
             PeerTransport::Bridge => {
                 let BridgeResponse {
@@ -293,6 +316,49 @@ impl T3McpClient {
                 })
             }
         }
+    }
+
+    async fn send_direct_http(
+        &self,
+        peer_name: &str,
+        endpoint: &str,
+        bearer: Option<&str>,
+        headers: &BTreeMap<String, String>,
+        body: &str,
+        timeout: Duration,
+    ) -> Result<RawHttpReply, McpError> {
+        let mut req = self
+            .http
+            .post(endpoint)
+            .timeout(timeout)
+            .header("content-type", "application/json")
+            .header("accept", "application/json, text/event-stream");
+        if let Some(tok) = bearer {
+            req = req.bearer_auth(tok);
+        }
+        for (k, v) in headers {
+            req = req.header(k, v);
+        }
+        let resp =
+            req.body(body.to_owned()).send().await.map_err(|e| {
+                McpError::Transport(format!("peer `{peer_name}` ({endpoint}): {e}"))
+            })?;
+        let status = resp.status().as_u16();
+        let mut resp_headers = BTreeMap::new();
+        for (name, val) in resp.headers() {
+            if let Ok(s) = val.to_str() {
+                resp_headers.insert(name.as_str().to_ascii_lowercase(), s.to_owned());
+            }
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| McpError::Transport(format!("read `{peer_name}` response: {e}")))?;
+        Ok(RawHttpReply {
+            status,
+            headers: resp_headers,
+            body: String::from_utf8_lossy(&bytes).into_owned(),
+        })
     }
 }
 

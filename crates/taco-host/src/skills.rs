@@ -20,7 +20,7 @@ pub const SKILL_FILE: &str = "SKILL.md";
 pub const ARCHIVED_DIR: &str = ".archived";
 
 /// Maximum character count allowed in a skill's one-line frontmatter `description`.
-pub const MAX_DESCRIPTION_CHARS: usize = 80;
+pub const MAX_DESCRIPTION_CHARS: usize = 1024;
 
 /// Maximum byte size accepted when writing a skill document or supporting file.
 pub const MAX_SKILL_FILE_BYTES: usize = 128 * 1024;

@@ -6,6 +6,7 @@
 //! (`t3-bridge` via `taco bridge`).
 pub mod bridge;
 pub mod mcp;
+mod oauth;
 pub mod settings;
 pub mod store;
 mod supervisor;

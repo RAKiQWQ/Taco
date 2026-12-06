@@ -26,5 +26,8 @@ target
 # Local test results and reproducibility backups
 /.local_data/
 
+# Local environment secrets
+/.env
+
 # Local desktop metadata
 .DS_Store
